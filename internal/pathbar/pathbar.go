@@ -1,0 +1,367 @@
+package pathbar
+
+import (
+	"net/url"
+	"strings"
+
+	"github.com/nomad-software/fml/internal/bridge"
+	"github.com/nomad-software/qute/qtcore"
+	"github.com/nomad-software/qute/qtgui"
+	"github.com/nomad-software/qute/qtwidgets"
+)
+
+// Segment is one clickable path component in the breadcrumb bar.
+type Segment struct {
+	Label string
+	URL   string
+}
+
+// Segments splits a normalized URL into full-path breadcrumb segments.
+// For local paths (file:///home/gary/src), Segment 0 is "/" and subsequent
+// segments are "home", "gary", "src".
+func Segments(rawURL string) []Segment {
+	norm := bridge.NormalizeLocationURL(rawURL)
+	if norm == "" {
+		return nil
+	}
+	u, err := url.Parse(norm)
+	if err != nil {
+		return []Segment{{Label: norm, URL: norm}}
+	}
+
+	var rootLabel, rootURL string
+	if u.Scheme == "file" {
+		rootLabel = "/"
+		rootURL = "file:///"
+	} else {
+		rootCopy := *u
+		rootCopy.Path = "/"
+		rootCopy.RawPath = ""
+		rootCopy.RawQuery = ""
+		rootCopy.Fragment = ""
+		rootURL = rootCopy.String()
+		if u.Host != "" {
+			if u.User != nil {
+				rootLabel = u.Scheme + "://" + u.User.String() + "@" + u.Host + "/"
+			} else {
+				rootLabel = u.Scheme + "://" + u.Host + "/"
+			}
+		} else {
+			rootLabel = u.Scheme + ":/"
+		}
+	}
+
+	out := []Segment{{Label: rootLabel, URL: rootURL}}
+
+	trimmed := strings.Trim(u.Path, "/")
+	if trimmed == "" {
+		return out
+	}
+
+	parts := strings.Split(trimmed, "/")
+	accPath := ""
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		accPath += "/" + part
+		segURL := *u
+		segURL.Path = accPath
+		segURL.RawPath = ""
+		out = append(out, Segment{
+			Label: part,
+			URL:   segURL.String(),
+		})
+	}
+	return out
+}
+
+// EditableText converts a URL into the human-friendly string shown when editing:
+// local file:// URLs become plain filesystem paths (/home/gary/src), while
+// remote/virtual KIO URLs remain full URLs (trash:/, sftp://...).
+func EditableText(rawURL string) string {
+	norm := bridge.NormalizeLocationURL(rawURL)
+	u, err := url.Parse(norm)
+	if err != nil {
+		return norm
+	}
+	if u.Scheme == "file" {
+		if u.Path == "" {
+			return "/"
+		}
+		return u.Path
+	}
+	return norm
+}
+
+// PathBar is built directly on a native QLineEdit (zero custom painting).
+// In breadcrumb mode, a transparent QScrollArea sits inside the QLineEdit
+// displaying clickable path segments separated by plain "/" labels alongside an
+// always-visible Edit button on the right. Clicking the Edit button (or Ctrl+L)
+// hides the breadcrumb overlay so the user edits directly in the native QLineEdit.
+type PathBar struct {
+	edit    *qtwidgets.QLineEdit
+	lay     *qtwidgets.QHBoxLayout
+	scroll  *qtwidgets.QScrollArea
+	editBtn *qtwidgets.QToolButton
+	innerH  int
+
+	currentURL string
+	editing    bool
+	onNavigate func(rawURL string)
+	onCancel   func()
+}
+
+// New constructs a PathBar parented to parent using a real native QLineEdit.
+func New(parent qtwidgets.QWidgetLike, editIcon *qtgui.QIcon) *PathBar {
+	pb := &PathBar{}
+
+	edit := qtwidgets.NewQLineEdit(parent)
+	edit.SetObjectName("pathLineEdit")
+	nativeH := edit.SizeHint().Height
+	innerH := nativeH - 6
+	if innerH < 22 {
+		innerH = 22
+	}
+
+	lay := qtwidgets.NewQHBoxLayout(edit)
+	lay.SetContentsMargins(qtcore.QMargins{Left: 6, Top: 3, Right: 4, Bottom: 3})
+	lay.SetSpacing(2)
+
+	// Breadcrumb overlay: frameless transparent QScrollArea inside the native QLineEdit.
+	scroll := qtwidgets.NewQScrollArea(edit)
+	scroll.SetObjectName("pathBarScroll")
+	scroll.SetFrameShape(qtwidgets.QFrameNoFrame)
+	scroll.SetWidgetResizable(true)
+	scroll.SetHorizontalScrollBarPolicy(qtcore.ScrollBarAlwaysOff)
+	scroll.SetVerticalScrollBarPolicy(qtcore.ScrollBarAlwaysOff)
+	scroll.SetAutoFillBackground(false)
+	scroll.Viewport().SetAutoFillBackground(false)
+	scroll.SetFixedHeight(innerH)
+
+	// Always-visible Edit button on the right inside the native QLineEdit.
+	editBtn := qtwidgets.NewQToolButton(edit)
+	editBtn.SetObjectName("pathEditButton")
+	editBtn.SetCheckable(true)
+	editBtn.SetAutoRaise(true)
+	editBtn.SetFocusPolicy(qtcore.NoFocus)
+	arrowCursor := qtgui.NewQCursorWithCursorShape(qtcore.ArrowCursor)
+	defer arrowCursor.Delete()
+	editBtn.SetCursor(arrowCursor)
+	editBtn.SetToolTip("Edit path (Ctrl+L)")
+	editBtn.SetFixedHeight(innerH)
+	if editIcon != nil && !editIcon.IsNull() {
+		editBtn.SetIcon(editIcon)
+		editBtn.SetIconSize(qtcore.QSize{Width: 16, Height: 16})
+	} else {
+		editBtn.SetText("Edit")
+	}
+
+	btnW := editBtn.SizeHint().Width
+	if btnW < innerH {
+		btnW = innerH
+	}
+	// Reserve room on the right so typed text in edit mode never overlaps the Edit button.
+	edit.SetTextMargins(qtcore.QMargins{Right: btnW + 4})
+
+	// Layout indices:
+	//   0: breadcrumb scroll area (stretch=1 in breadcrumb mode, hidden in edit mode)
+	//   1: spacer (stretch=0 in breadcrumb mode, stretch=1 in edit mode so editBtn
+	//      stays pinned right while clicks pass straight through to the QLineEdit)
+	//   2: always-visible Edit button
+	lay.AddWidgetFull(scroll, 1, qtcore.AlignVCenter)
+	lay.AddStretchFull(0)
+	lay.AddWidgetFull(editBtn, 0, qtcore.AlignVCenter)
+
+	pb.edit = edit
+	pb.lay = lay
+	pb.scroll = scroll
+	pb.editBtn = editBtn
+	pb.innerH = innerH
+
+	pb.applyBreadcrumbMode()
+
+	editBtn.OnClicked(func(checked bool) {
+		pb.SetEditing(checked)
+	})
+
+	edit.OnReturnPressed(func() {
+		if !pb.editing {
+			return
+		}
+		text := strings.TrimSpace(edit.Text())
+		pb.SetEditing(false)
+		if text != "" && pb.onNavigate != nil {
+			pb.onNavigate(text)
+		}
+	})
+
+	edit.OverrideKeyPressEvent(func(super func(*qtgui.QKeyEvent), e *qtgui.QKeyEvent) {
+		if !pb.editing {
+			return
+		}
+		if qtcore.Key(e.Key()) == qtcore.Key_Escape {
+			pb.SetEditing(false)
+			if pb.onCancel != nil {
+				pb.onCancel()
+			}
+			return
+		}
+		super(e)
+	})
+
+	return pb
+}
+
+// Widget returns the outer PathBar widget (a native QLineEdit) for placement in a layout.
+func (pb *PathBar) Widget() *qtwidgets.QWidget {
+	return pb.edit.AsQWidget()
+}
+
+// EditButton returns the always-visible Edit toggle button on the right.
+func (pb *PathBar) EditButton() *qtwidgets.QToolButton {
+	return pb.editBtn
+}
+
+// LineEdit returns the underlying native QLineEdit.
+func (pb *PathBar) LineEdit() *qtwidgets.QLineEdit {
+	return pb.edit
+}
+
+// OnNavigate registers a callback invoked when the user clicks a breadcrumb
+// segment or presses Enter in text edit mode.
+func (pb *PathBar) OnNavigate(f func(rawURL string)) {
+	pb.onNavigate = f
+}
+
+// OnCancel registers a callback invoked when the user presses Esc in text edit mode.
+func (pb *PathBar) OnCancel(f func()) {
+	pb.onCancel = f
+}
+
+// URL returns the currently displayed URL.
+func (pb *PathBar) URL() string {
+	return pb.currentURL
+}
+
+// IsEditing reports whether the path bar is currently in text-only edit mode.
+func (pb *PathBar) IsEditing() bool {
+	return pb.editing
+}
+
+// SetURL updates the displayed path and exits text edit mode if active.
+func (pb *PathBar) SetURL(rawURL string) {
+	pb.currentURL = bridge.NormalizeLocationURL(rawURL)
+	pb.rebuildCrumbs()
+	if pb.editing {
+		pb.SetEditing(false)
+	}
+}
+
+// SetEditing switches between breadcrumb mode (false) and text-only edit mode (true).
+// The Edit button remains visible in both modes.
+func (pb *PathBar) SetEditing(editing bool) {
+	pb.editing = editing
+	pb.editBtn.SetChecked(editing)
+	if editing {
+		pb.applyEditMode()
+	} else {
+		pb.applyBreadcrumbMode()
+	}
+}
+
+func (pb *PathBar) applyBreadcrumbMode() {
+	pb.edit.SetText("")
+	pb.edit.SetFocusPolicy(qtcore.NoFocus)
+	pb.edit.SetContextMenuPolicy(qtcore.PreventContextMenu)
+	arrowCursor := qtgui.NewQCursorWithCursorShape(qtcore.ArrowCursor)
+	defer arrowCursor.Delete()
+	pb.edit.SetCursor(arrowCursor)
+	// Match KUrlNavigator's non-dark native breadcrumb fill (AlternateBase)
+	// while letting the native QLineEdit draw its standard rounded border.
+	pal := qtgui.QGuiApplicationPalette()
+	defer pal.Delete()
+	pal.SetColor(qtgui.QPaletteBase, pal.Color(qtgui.QPaletteAlternateBase))
+	pb.edit.SetPalette(pal)
+	pb.scroll.SetVisible(true)
+	pb.lay.SetStretch(0, 1)
+	pb.lay.SetStretch(1, 0)
+}
+
+func (pb *PathBar) applyEditMode() {
+	pb.scroll.SetVisible(false)
+	pb.lay.SetStretch(0, 0)
+	pb.lay.SetStretch(1, 1)
+	defaultPal := qtgui.NewQPalette()
+	defer defaultPal.Delete()
+	pb.edit.SetPalette(defaultPal)
+	pb.edit.SetContextMenuPolicy(qtcore.DefaultContextMenu)
+	pb.edit.SetFocusPolicy(qtcore.StrongFocus)
+	pb.edit.UnsetCursor()
+	pb.edit.SetText(EditableText(pb.currentURL))
+	pb.edit.SetFocus()
+	pb.edit.SelectAll()
+}
+
+func (pb *PathBar) rebuildCrumbs() {
+	if old := pb.scroll.TakeWidget(); old != nil {
+		old.Hide()
+		old.DeleteLater()
+	}
+
+	container := qtwidgets.NewQWidget(nil)
+	container.SetObjectName("pathBarCrumbs")
+	container.SetAutoFillBackground(false)
+	lay := qtwidgets.NewQHBoxLayout(container)
+	lay.SetContentsMargins(qtcore.QMargins{})
+	lay.SetSpacing(0)
+
+	itemH := pb.innerH
+	if itemH < 20 {
+		itemH = 20
+	}
+
+	segs := Segments(pb.currentURL)
+	for i, seg := range segs {
+		// Insert plain "/" text separator between non-root segments (never a menu).
+		// Segment 0 for file:// is already "/", so don't double-slash before segment 1.
+		if i > 0 && !strings.HasSuffix(segs[i-1].Label, "/") {
+			sep := qtwidgets.NewQLabelWithText("/", container)
+			sep.SetObjectName("pathSep")
+			sep.SetContentsMargins(qtcore.QMargins{Left: 1, Right: 1})
+			sep.SetFixedHeight(itemH)
+			lay.AddWidget(sep)
+		}
+
+		btn := qtwidgets.NewQToolButton(container)
+		btn.SetObjectName("pathSegment")
+		btn.SetText(seg.Label)
+		btn.SetAutoRaise(true)
+		btn.SetFocusPolicy(qtcore.NoFocus)
+		btn.SetContextMenuPolicy(qtcore.PreventContextMenu)
+		btn.SetFixedHeight(itemH)
+		if seg.Label == "/" {
+			fm := btn.FontMetrics()
+			btn.SetFixedWidth(fm.HorizontalAdvance("/") + 10)
+			fm.Delete()
+		}
+
+		targetURL := seg.URL
+		btn.OnClicked(func(bool) {
+			if pb.onNavigate != nil {
+				pb.onNavigate(targetURL)
+			}
+		})
+		lay.AddWidget(btn)
+	}
+
+	lay.AddStretch()
+	pb.scroll.SetWidget(container)
+	// QScrollArea::setWidget unconditionally sets autoFillBackground(true) on its
+	// child, which would paint an opaque Window-colored slab over the QLineEdit.
+	container.SetAutoFillBackground(false)
+	pb.scroll.Viewport().SetAutoFillBackground(false)
+
+	hbar := pb.scroll.HorizontalScrollBar()
+	hbar.SetValue(hbar.Maximum())
+}

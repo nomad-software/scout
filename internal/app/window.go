@@ -1,0 +1,581 @@
+package app
+
+import (
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+
+	"github.com/nomad-software/fml/internal/bridge"
+	"github.com/nomad-software/fml/internal/config"
+	"github.com/nomad-software/fml/internal/icons"
+	"github.com/nomad-software/fml/internal/ops"
+	"github.com/nomad-software/fml/internal/pathbar"
+	"github.com/nomad-software/fml/internal/tree"
+	"github.com/nomad-software/gokio/kiocore"
+	"github.com/nomad-software/gokio/kiofilewidgets"
+	"github.com/nomad-software/qute/qtcore"
+	"github.com/nomad-software/qute/qtgui"
+	"github.com/nomad-software/qute/qtwidgets"
+)
+
+// Options configures a new MainWindow.
+type Options struct {
+	StartURL   string
+	ConfigPath string
+}
+
+// MainWindow owns the top-level fml window and coordinates the toolbar,
+// full-path URL bar, Places sidebar, expandable tree view, inline search bar,
+// status bar, Settings dialog, and JSON config persistence.
+type MainWindow struct {
+	win        *qtwidgets.QMainWindow
+	toolbar    *qtwidgets.QToolBar
+	acts       map[string]*qtgui.QAction
+	newMenu    *qtwidgets.QMenu
+	splitter   *qtwidgets.QSplitter
+	pathBar    *pathbar.PathBar
+	placesMod  *kiofilewidgets.KFilePlacesModel
+	placesView *kiofilewidgets.KFilePlacesView
+	fileTree   *tree.FileTree
+
+	searchBar   *qtwidgets.QWidget
+	searchInput *qtwidgets.QLineEdit
+
+	statusLeft  *qtwidgets.QLabel
+	statusRight *qtwidgets.QLabel
+
+	cfgPath     string
+	cfg         config.Settings
+	saveTimer   *qtcore.QTimer
+	ready       bool
+	loadedURL   string
+	history     []string
+	histIndex   int
+	freeSpaceID uint64
+}
+
+// NewWindow creates and wires the main file manager window.
+func NewWindow(opts Options) *MainWindow {
+	cfgPath := opts.ConfigPath
+	if cfgPath == "" {
+		if p, err := config.DefaultPath(); err == nil {
+			cfgPath = p
+		}
+	}
+	cfg := config.Default()
+	if cfgPath != "" {
+		if loaded, err := config.LoadFrom(cfgPath); err == nil {
+			cfg = loaded
+		}
+	}
+
+	startURL := bridge.NormalizeLocationURL(opts.StartURL)
+	if startURL == "" || bridge.IsExcludedScheme(startURL) {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			home = "/"
+		}
+		startURL = bridge.NormalizeLocationURL(home)
+	}
+
+	win := qtwidgets.NewQMainWindow(nil)
+	win.SetObjectName("fmlMainWindow")
+	win.SetWindowTitle("Files")
+	win.SetMinimumSize(config.MinWindowWidth, config.MinWindowHeight)
+
+	w := &MainWindow{
+		win:     win,
+		acts:    make(map[string]*qtgui.QAction),
+		cfgPath: cfgPath,
+		cfg:     cfg,
+	}
+
+	// Debounced timer for persisting window geometry / splitter / view prefs.
+	w.saveTimer = qtcore.NewQTimer(win)
+	w.saveTimer.SetSingleShot(true)
+	w.saveTimer.SetInterval(350)
+	w.saveTimer.OnTimeout(func() {
+		_ = w.SaveSettings()
+	})
+
+	w.makeActions()
+
+	central := qtwidgets.NewQWidget(win)
+	central.SetObjectName("centralContainer")
+	rootLayout := qtwidgets.NewQVBoxLayout(central)
+	rootLayout.SetContentsMargins(qtcore.QMargins{})
+	rootLayout.SetSpacing(0)
+
+	// Main toolbar placed inside central (same pattern as notepad).
+	w.toolbar = w.makeToolbar(central)
+	rootLayout.AddWidget(w.toolbar)
+
+	// Full-width path bar with "/" separators (no menus) and always-visible Edit button.
+	schemes := bridge.SupportedSchemes()
+	pathBarRow := w.buildPathBar(central)
+	rootLayout.AddWidget(pathBarRow)
+
+	// Places model for the Places sidebar (recent schemes excluded).
+	w.placesMod = kiofilewidgets.NewKFilePlacesModel(win.Ptr())
+	w.placesMod.SetSupportedSchemes(schemes)
+
+	// Main splitter: Places sidebar | Right pane (search bar + expandable tree).
+	w.splitter = qtwidgets.NewQSplitterWithOrientation(qtcore.Horizontal, central)
+	w.splitter.SetObjectName("mainSplitter")
+	w.splitter.SetChildrenCollapsible(false)
+
+	w.placesView = kiofilewidgets.NewKFilePlacesView(w.splitter.Ptr())
+	w.placesView.SetModel(w.placesMod.Ptr())
+	w.placesView.SetAutoResizeItemsEnabled(false)
+	qtwidgets.QAbstractItemViewFromPtr(w.placesView.Ptr(), qtcore.Borrowed).SetIconSize(qtcore.QSize{Width: 22, Height: 22})
+	placesWidget := bridge.Widget(w.placesView.Ptr())
+	placesWidget.SetObjectName("placesView")
+	placesWidget.SetMinimumWidth(config.MinSidebarWidth)
+	w.splitter.AddWidget(placesWidget)
+
+	rightPane := qtwidgets.NewQWidget(w.splitter)
+	rightPane.SetObjectName("rightPane")
+	rightLayout := qtwidgets.NewQVBoxLayout(rightPane)
+	rightLayout.SetContentsMargins(qtcore.QMargins{})
+	rightLayout.SetSpacing(0)
+
+	w.searchBar = w.buildSearchBar(rightPane)
+	w.searchBar.SetVisible(false)
+	rightLayout.AddWidget(w.searchBar)
+
+	w.fileTree = tree.New(rightPane, cfg.View)
+	rightLayout.AddWidgetFull(w.fileTree.Widget(), 1, 0)
+	w.splitter.AddWidget(rightPane)
+
+	w.splitter.SetStretchFactor(0, 0)
+	w.splitter.SetStretchFactor(1, 1)
+	rootLayout.AddWidgetFull(w.splitter, 1, 0)
+
+	win.SetCentralWidget(central)
+
+	// Status bar: item/selection summary on left, free space on right.
+	sb := win.StatusBar()
+	sb.SetObjectName("statusBar")
+	sb.SetContentsMargins(qtcore.QMargins{Left: 4, Top: 2, Right: 4, Bottom: 2})
+	w.statusLeft = qtwidgets.NewQLabel(sb)
+	w.statusLeft.SetObjectName("statusItemsLabel")
+	w.statusLeft.SetContentsMargins(qtcore.QMargins{Left: 6, Top: 2, Right: 6, Bottom: 2})
+	sb.AddWidgetFull(w.statusLeft, 1)
+
+	w.statusRight = qtwidgets.NewQLabel(sb)
+	w.statusRight.SetObjectName("statusFreeSpaceLabel")
+	w.statusRight.SetContentsMargins(qtcore.QMargins{Left: 6, Top: 2, Right: 6, Bottom: 2})
+	sb.AddPermanentWidget(w.statusRight)
+
+	// Apply saved window size and splitter width.
+	win.Resize(cfg.Window.Width, cfg.Window.Height)
+	rightWidth := cfg.Window.Width - cfg.Window.SidebarWidth
+	if rightWidth < 200 {
+		rightWidth = 200
+	}
+	w.splitter.SetSizes([]int{cfg.Window.SidebarWidth, rightWidth})
+
+	w.wireSignals()
+	w.wireShortcuts()
+
+	w.ready = true
+	w.history = []string{startURL}
+	w.histIndex = 0
+	w.loadLocation(startURL)
+	return w
+}
+
+// QMainWindow returns the underlying Qt main window.
+func (w *MainWindow) QMainWindow() *qtwidgets.QMainWindow {
+	return w.win
+}
+
+// Show displays the main window.
+func (w *MainWindow) Show() {
+	w.win.Show()
+}
+
+// Delete destroys the main window and all parented child widgets/models.
+func (w *MainWindow) Delete() {
+	w.win.Delete()
+}
+
+// Tree returns the expandable FileTree component.
+func (w *MainWindow) Tree() *tree.FileTree {
+	return w.fileTree
+}
+
+// CurrentURL returns the currently loaded directory URL.
+func (w *MainWindow) CurrentURL() string {
+	return w.loadedURL
+}
+
+// Navigate navigates to rawURL (local path or KIO URL), pushing it onto
+// navigation history and updating the full-path bar, Places highlight, and tree.
+func (w *MainWindow) Navigate(rawURL string) {
+	u := bridge.NormalizeLocationURL(rawURL)
+	if u == "" || bridge.IsExcludedScheme(u) {
+		return
+	}
+	if u == w.loadedURL {
+		return
+	}
+	w.pushHistory(u)
+	w.applyNavigation(u)
+}
+
+// GoBack navigates one step backward in history.
+func (w *MainWindow) GoBack() bool {
+	if w.histIndex <= 0 {
+		return false
+	}
+	w.histIndex--
+	w.applyNavigation(w.history[w.histIndex])
+	return true
+}
+
+// GoForward navigates one step forward in history.
+func (w *MainWindow) GoForward() bool {
+	if w.histIndex+1 >= len(w.history) {
+		return false
+	}
+	w.histIndex++
+	w.applyNavigation(w.history[w.histIndex])
+	return true
+}
+
+// GoUp navigates to the parent directory.
+func (w *MainWindow) GoUp() bool {
+	if !hasParentURL(w.loadedURL) {
+		return false
+	}
+	parent := bridge.NormalizeLocationURL(kiocore.UpUrl(w.loadedURL))
+	if parent == "" || parent == w.loadedURL {
+		return false
+	}
+	w.Navigate(parent)
+	return true
+}
+
+func (w *MainWindow) pushHistory(u string) {
+	if w.histIndex >= 0 && w.histIndex < len(w.history)-1 {
+		w.history = w.history[:w.histIndex+1]
+	}
+	w.history = append(w.history, u)
+	w.histIndex = len(w.history) - 1
+}
+
+func (w *MainWindow) applyNavigation(u string) {
+	w.loadLocation(u)
+}
+
+// SaveSettings snapshots current window size, sidebar width, and view preferences
+// and writes them to the JSON settings file.
+func (w *MainWindow) SaveSettings() error {
+	if w.cfgPath == "" {
+		return nil
+	}
+	w.captureSettings()
+	return config.SaveTo(w.cfgPath, w.cfg)
+}
+
+func (w *MainWindow) buildPathBar(parent *qtwidgets.QWidget) *qtwidgets.QWidget {
+	bar := qtwidgets.NewQWidget(parent)
+	bar.SetObjectName("pathBar")
+	lay := qtwidgets.NewQHBoxLayout(bar)
+	lay.SetContentsMargins(qtcore.QMargins{Left: 6, Top: 4, Right: 6, Bottom: 4})
+	lay.SetSpacing(0)
+
+	w.pathBar = pathbar.New(bar, toolbarIcon(icons.Edit))
+	lay.AddWidgetFull(w.pathBar.Widget(), 1, 0)
+	return bar
+}
+
+func (w *MainWindow) buildSearchBar(parent *qtwidgets.QWidget) *qtwidgets.QWidget {
+	bar := qtwidgets.NewQWidget(parent)
+	bar.SetObjectName("searchBar")
+	lay := qtwidgets.NewQHBoxLayout(bar)
+	lay.SetContentsMargins(qtcore.QMargins{Left: 6, Top: 4, Right: 6, Bottom: 4})
+	lay.SetSpacing(6)
+
+	w.searchInput = qtwidgets.NewQLineEdit(bar)
+	w.searchInput.SetObjectName("searchInput")
+	w.searchInput.SetPlaceholderText("Filter files in current view…")
+	w.searchInput.SetClearButtonEnabled(true)
+	w.searchInput.OnTextChanged(func(text string) {
+		w.fileTree.SetFilter(text)
+	})
+	w.searchInput.OverrideKeyPressEvent(func(super func(*qtgui.QKeyEvent), e *qtgui.QKeyEvent) {
+		if qtcore.Key(e.Key()) == qtcore.Key_Escape {
+			w.closeSearch()
+			return
+		}
+		super(e)
+	})
+
+	closeBtn := qtwidgets.NewQToolButton(bar)
+	closeBtn.SetObjectName("searchCloseButton")
+	closeBtn.SetText("×")
+	closeBtn.SetAutoRaise(true)
+	closeBtn.OnClicked(func(bool) { w.closeSearch() })
+
+	lay.AddWidgetFull(w.searchInput, 1, 0)
+	lay.AddWidget(closeBtn)
+	return bar
+}
+
+func (w *MainWindow) toggleSearch() {
+	if w.searchBar.IsVisible() {
+		w.closeSearch()
+		return
+	}
+	w.searchBar.SetVisible(true)
+	w.searchInput.SetFocus()
+	w.searchInput.SelectAll()
+}
+
+func (w *MainWindow) closeSearch() {
+	if !w.searchBar.IsVisible() {
+		return
+	}
+	w.searchInput.Clear()
+	w.searchBar.SetVisible(false)
+	w.fileTree.Widget().SetFocus()
+}
+
+func (w *MainWindow) runAction(id string) {
+	switch id {
+	case "back":
+		w.GoBack()
+	case "forward":
+		w.GoForward()
+	case "up":
+		w.GoUp()
+	case "new":
+		w.promptNewFolder()
+	case "search":
+		w.toggleSearch()
+	case "settings":
+		w.showSettings()
+	case "quit":
+		w.win.Close()
+	}
+}
+
+func (w *MainWindow) promptName(title, label string) (string, bool) {
+	dlg := qtwidgets.NewQDialog(w.win)
+	defer dlg.Delete()
+	dlg.SetWindowTitle(title)
+	dlg.SetMinimumWidth(420)
+
+	lay := qtwidgets.NewQVBoxLayout(dlg)
+	lay.SetContentsMargins(qtcore.QMargins{Left: 14, Top: 14, Right: 14, Bottom: 14})
+	lay.SetSpacing(10)
+
+	lbl := qtwidgets.NewQLabelWithText(label, dlg)
+	lay.AddWidget(lbl)
+
+	input := qtwidgets.NewQLineEdit(dlg)
+	lay.AddWidget(input)
+
+	buttons := qtwidgets.NewQDialogButtonBoxWithStandardButton(
+		qtwidgets.QDialogButtonBoxOk|qtwidgets.QDialogButtonBoxCancel,
+		dlg,
+	)
+	okBtn := buttons.Button(qtwidgets.QDialogButtonBoxOk)
+	okBtn.SetEnabled(false)
+	input.OnTextChanged(func(text string) {
+		okBtn.SetEnabled(strings.TrimSpace(text) != "")
+	})
+	buttons.OnAccepted(func() { dlg.Accept() })
+	buttons.OnRejected(func() { dlg.Reject() })
+	lay.AddWidget(buttons)
+
+	dlg.Resize(420, dlg.SizeHint().Height)
+	input.SetFocus()
+
+	if dlg.Exec() != int(qtwidgets.QDialogAccepted) {
+		return "", false
+	}
+	return strings.TrimSpace(input.Text()), true
+}
+
+func (w *MainWindow) promptNewFolder() {
+	targetDir := w.fileTree.TargetDirURL()
+	if targetDir == "" {
+		return
+	}
+	name, ok := w.promptName("New Folder", "Folder name:")
+	if !ok || name == "" {
+		return
+	}
+	ops.CreateFolder(targetDir, name, func(_ string, errMsg string) {
+		if errMsg != "" && w.win.Alive() {
+			w.win.StatusBar().ShowMessageFull(errMsg, 5000)
+		}
+	})
+}
+
+func (w *MainWindow) promptNewFile() {
+	targetDir := w.fileTree.TargetDirURL()
+	if targetDir == "" {
+		return
+	}
+	name, ok := w.promptName("New Empty File", "File name:")
+	if !ok || name == "" {
+		return
+	}
+	ops.CreateEmptyFile(targetDir, name, func(_ string, errMsg string) {
+		if errMsg != "" && w.win.Alive() {
+			w.win.StatusBar().ShowMessageFull(errMsg, 5000)
+		}
+	})
+}
+
+func (w *MainWindow) wireSignals() {
+	w.pathBar.OnNavigate(func(u string) {
+		w.Navigate(u)
+	})
+	w.pathBar.OnCancel(func() {
+		w.fileTree.Widget().SetFocus()
+	})
+
+	w.placesView.OnPlaceActivated(func(u string) {
+		w.Navigate(u)
+	})
+
+	w.fileTree.OnNavigateDir(func(u string) {
+		w.Navigate(u)
+	})
+	w.fileTree.OnOpenFile(func(item *kiocore.KFileItem) {
+		ops.OpenURL(item.Url(), w.win.Ptr(), func(errMsg string) {
+			if w.win.Alive() {
+				w.win.StatusBar().ShowMessageFull(errMsg, 5000)
+			}
+		})
+	})
+	w.fileTree.OnStatus(func(st tree.Status) {
+		w.updateStatus(st)
+	})
+	w.fileTree.OnPrefsChange(func() {
+		w.scheduleSave()
+	})
+
+	w.splitter.OnSplitterMoved(func(int, int) {
+		w.scheduleSave()
+	})
+
+	w.win.OverrideResizeEvent(func(super func(*qtgui.QResizeEvent), e *qtgui.QResizeEvent) {
+		super(e)
+		w.scheduleSave()
+	})
+
+	w.win.OverrideCloseEvent(func(super func(*qtgui.QCloseEvent), e *qtgui.QCloseEvent) {
+		w.saveTimer.Stop()
+		_ = w.SaveSettings()
+		super(e)
+	})
+}
+
+func (w *MainWindow) wireShortcuts() {
+	bind := func(seq string, fn func()) {
+		ks := qtgui.NewQKeySequenceWithKey(seq)
+		sc := qtgui.NewQShortcutWithKeySequence(ks, w.win)
+		sc.OnActivated(fn)
+	}
+	bind("Ctrl+L", func() {
+		w.pathBar.SetEditing(true)
+	})
+	bind("F5", func() { w.fileTree.Reload() })
+	bind("Ctrl+R", func() { w.fileTree.Reload() })
+	bind("Ctrl+H", func() {
+		w.fileTree.SetShowHidden(!w.fileTree.ShowHidden())
+	})
+}
+
+func (w *MainWindow) loadLocation(u string) {
+	if !w.win.Alive() {
+		return
+	}
+	u = bridge.NormalizeLocationURL(u)
+	w.loadedURL = u
+	w.pathBar.SetURL(u)
+	if w.searchBar != nil && w.searchBar.IsVisible() {
+		w.searchInput.Clear()
+	}
+	w.fileTree.OpenURL(u)
+	w.placesView.SetUrl(u)
+	w.updateNavButtons()
+	w.refreshFreeSpace(u)
+}
+
+func (w *MainWindow) updateNavButtons() {
+	w.acts["back"].SetEnabled(w.histIndex > 0)
+	w.acts["forward"].SetEnabled(w.histIndex+1 < len(w.history))
+	w.acts["up"].SetEnabled(hasParentURL(w.loadedURL))
+}
+
+func (w *MainWindow) updateStatus(st tree.Status) {
+	if !w.win.Alive() || !w.statusLeft.Alive() {
+		return
+	}
+	var b strings.Builder
+	if st.TotalItems == 1 {
+		b.WriteString("1 item")
+	} else {
+		fmt.Fprintf(&b, "%d items", st.TotalItems)
+	}
+	if st.SelectedCount > 0 {
+		fmt.Fprintf(&b, " — %d selected", st.SelectedCount)
+		if st.SelectedFiles > 0 {
+			fmt.Fprintf(&b, " (%s)", bridge.FormatBytes(st.SelectedBytes))
+		}
+	}
+	w.statusLeft.SetText(b.String())
+}
+
+func (w *MainWindow) refreshFreeSpace(u string) {
+	w.freeSpaceID++
+	gen := w.freeSpaceID
+	w.statusRight.SetText("")
+	ops.QueryFreeSpace(u, func(avail, _ uint64, ok bool) {
+		if gen != w.freeSpaceID || !w.win.Alive() {
+			return
+		}
+		if !ok {
+			w.statusRight.SetText("")
+			return
+		}
+		w.statusRight.SetText(bridge.FormatBytes(avail) + " free")
+	})
+}
+
+func (w *MainWindow) scheduleSave() {
+	if !w.ready || w.cfgPath == "" {
+		return
+	}
+	w.saveTimer.Start()
+}
+
+func (w *MainWindow) captureSettings() {
+	if width := w.win.Width(); width >= config.MinWindowWidth {
+		w.cfg.Window.Width = width
+	}
+	if height := w.win.Height(); height >= config.MinWindowHeight {
+		w.cfg.Window.Height = height
+	}
+	if sizes := w.splitter.Sizes(); len(sizes) > 0 && sizes[0] >= config.MinSidebarWidth {
+		w.cfg.Window.SidebarWidth = sizes[0]
+	}
+	w.fileTree.CapturePrefs(&w.cfg.View)
+}
+
+func hasParentURL(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	p := strings.TrimSuffix(u.Path, "/")
+	return p != "" && p != "/"
+}
