@@ -28,10 +28,12 @@ func (w *MainWindow) buildContextMenu(items []*kiocore.KFileItem) *qtwidgets.QMe
 
 	if len(items) == 0 {
 		w.populateEmptyContextMenu(menu)
+		ensureSubmenuSpacing(menu)
 		return menu
 	}
 
 	w.populateSelectionContextMenu(menu, items)
+	ensureSubmenuSpacing(menu)
 	return menu
 }
 
@@ -216,5 +218,35 @@ func (w *MainWindow) appendCustomActions(menu *qtwidgets.QMenu, items []*kiocore
 		menuAct.OnTriggered(func(bool) {
 			ops.RunCustomAction(a, items, dirURL, w.showError)
 		})
+	}
+}
+
+// ensureSubmenuSpacing ensures submenu labels have comfortable horizontal
+// breathing room before their submenu arrow (some styles like Breeze size a
+// menu without shortcuts right up against the submenu indicator).
+func ensureSubmenuSpacing(menu *qtwidgets.QMenu) {
+	menu.EnsurePolished()
+	fm := menu.FontMetrics()
+	defer fm.Delete()
+
+	iconSize := menu.Style().PixelMetric(qtwidgets.QStylePM_SmallIconSize)
+	if iconSize <= 0 {
+		iconSize = 16
+	}
+	extra := iconSize + fm.Height()*4
+
+	maxNeeded := 0
+	for _, child := range menu.Children() {
+		sub := qtwidgets.QMenuCast(child)
+		if sub == nil {
+			continue
+		}
+		clean := strings.ReplaceAll(sub.Title(), "&", "")
+		if w := fm.HorizontalAdvance(clean) + extra; w > maxNeeded {
+			maxNeeded = w
+		}
+	}
+	if maxNeeded > menu.SizeHint().Width {
+		menu.SetMinimumWidth(maxNeeded)
 	}
 }

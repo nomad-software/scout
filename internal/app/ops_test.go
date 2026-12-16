@@ -1,7 +1,9 @@
 package app
 
 import (
+	"archive/zip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -515,6 +517,122 @@ func TestContextMenuAndCustomActions(t *testing.T) {
 		}
 		if findAction(emptyMenu, "Record Selected") != nil {
 			t.Errorf("file-only action unexpectedly shown for empty space")
+		}
+	})
+}
+
+func TestDefaultCompressCustomAction(t *testing.T) {
+	root := makeFixtureDir(t)
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 3 }, 5*time.Second) {
+			t.Errorf("expected 3 rows, got %d", w.Tree().RowCount())
+			return
+		}
+
+		findAction := func(m *qtwidgets.QMenu, label string) *qtgui.QAction {
+			for _, a := range m.Actions() {
+				if strings.ReplaceAll(a.Text(), "&", "") == label {
+					return a
+				}
+			}
+			return nil
+		}
+
+		// File selection menu contains Compress to ZIP.
+		if !selectRowByName(w, "readme.md") {
+			t.Errorf("readme.md not found")
+			return
+		}
+		fileMenu := w.buildContextMenu(w.fileTree.SelectedItems())
+		defer fileMenu.Delete()
+		fileCompress := findAction(fileMenu, "Compress to ZIP")
+		if fileCompress == nil {
+			t.Errorf("file context menu missing default Compress to ZIP action")
+			return
+		}
+
+		// Folder selection menu contains Compress to ZIP.
+		if !selectRowByName(w, "beta") {
+			t.Errorf("beta folder not found")
+			return
+		}
+		dirMenu := w.buildContextMenu(w.fileTree.SelectedItems())
+		defer dirMenu.Delete()
+		// Verify submenu arrow has comfortable horizontal breathing room past the label.
+		var folderOpenSub *qtwidgets.QMenu
+		for _, child := range dirMenu.Children() {
+			if sub := qtwidgets.QMenuCast(child); sub != nil {
+				folderOpenSub = sub
+				break
+			}
+		}
+		if folderOpenSub != nil {
+			fm := dirMenu.FontMetrics()
+			labelW := fm.HorizontalAdvance(strings.ReplaceAll(folderOpenSub.Title(), "&", ""))
+			minW := dirMenu.MinimumWidth()
+			hintW := dirMenu.SizeHint().Width
+			effectiveW := max(minW, hintW)
+			if effectiveW < labelW+60 {
+				t.Errorf("folder context menu too narrow for submenu arrow: width=%d, label=%q (%dpx)", effectiveW, folderOpenSub.Title(), labelW)
+			}
+			fm.Delete()
+		}
+		dirCompress := findAction(dirMenu, "Compress to ZIP")
+		if dirCompress == nil {
+			t.Errorf("folder context menu missing default Compress to ZIP action")
+			return
+		}
+
+		if _, err := exec.LookPath("ark"); err != nil {
+			return
+		}
+
+		// Trigger Compress to ZIP on readme.md and beta/ and verify valid .zip archives.
+		fileCompress.Trigger()
+		fileZip := filepath.Join(root, "readme.zip")
+		if !waitUntil(func() bool {
+			r, err := zip.OpenReader(fileZip)
+			if err != nil {
+				return false
+			}
+			defer r.Close()
+			for _, f := range r.File {
+				if f.Name == "readme.md" {
+					return true
+				}
+			}
+			return false
+		}, 10*time.Second) {
+			t.Errorf("Compress to ZIP did not produce valid archive %s containing readme.md", fileZip)
+		}
+
+		dirCompress.Trigger()
+		dirZip := filepath.Join(root, "beta.zip")
+		if !waitUntil(func() bool {
+			r, err := zip.OpenReader(dirZip)
+			if err != nil {
+				return false
+			}
+			defer r.Close()
+			for _, f := range r.File {
+				if strings.HasPrefix(f.Name, "beta/") {
+					return true
+				}
+			}
+			return false
+		}, 10*time.Second) {
+			t.Errorf("Compress to ZIP did not produce valid archive %s containing beta/", dirZip)
 		}
 	})
 }

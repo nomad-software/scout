@@ -52,7 +52,7 @@ type Settings struct {
 	Window        WindowSettings `json:"window"`
 	View          ViewSettings   `json:"view"`
 	UI            UISettings     `json:"ui"`
-	CustomActions []CustomAction `json:"custom_actions,omitempty"`
+	CustomActions []CustomAction `json:"custom_actions"`
 }
 
 // UISettings stores user interface preferences.
@@ -133,6 +133,13 @@ func Default() Settings {
 		},
 		UI: UISettings{
 			Theme: ThemeSystem,
+		},
+		CustomActions: []CustomAction{
+			{
+				Name:    "Compress to ZIP",
+				Command: "ark --changetofirstpath --add --autofilename zip %F",
+				Target:  CustomActionAll,
+			},
 		},
 	}
 }
@@ -291,6 +298,9 @@ func (s *Settings) normalize() {
 	case ThemeSystem, ThemeLight, ThemeDark:
 	default:
 		s.UI.Theme = def.UI.Theme
+	}
+	if s.CustomActions == nil {
+		s.CustomActions = []CustomAction{}
 	}
 	if len(s.CustomActions) > 0 {
 		cleaned := make([]CustomAction, 0, len(s.CustomActions))

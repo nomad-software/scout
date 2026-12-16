@@ -44,5 +44,5 @@ A clean, Nautilus-inspired, keyboard-first file manager for KDE built with Go,
 - [ ] Keyboard shortcut polish (`Alt+Left`, `Alt+Right`, `Alt+Up`, `Ctrl+L`, `F5` refresh)
 
 ### Post-MVP (Deferred)
-- [ ] Recursive search (ripgrep / Baloo)
+- [ ] Recursive search (fzf / ripgrep / Baloo)
 - [ ] Batch rename

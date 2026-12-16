@@ -22,6 +22,9 @@ func TestLoadFromMissingReturnsDefaults(t *testing.T) {
 	if cfg.UI != def.UI {
 		t.Errorf("ui = %+v, want %+v", cfg.UI, def.UI)
 	}
+	if len(cfg.CustomActions) != 1 || cfg.CustomActions[0].Name != "Compress to ZIP" || cfg.CustomActions[0].Target != CustomActionAll {
+		t.Errorf("default custom_actions = %+v, want Compress to ZIP default", cfg.CustomActions)
+	}
 }
 
 func TestSaveAndLoadRoundTrip(t *testing.T) {
@@ -110,5 +113,21 @@ func TestNormalizeClampsInvalidValues(t *testing.T) {
 	}
 	if len(got.CustomActions) != 1 || got.CustomActions[0] != (CustomAction{Name: "Run", Command: "echo", Target: CustomActionAll}) {
 		t.Errorf("custom_actions = %+v, want single normalized Run action", got.CustomActions)
+	}
+}
+
+func TestEmptyCustomActionsPersistsAcrossReload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	cfg := Default()
+	cfg.CustomActions = []CustomAction{}
+	if err := SaveTo(path, cfg); err != nil {
+		t.Fatalf("SaveTo: %v", err)
+	}
+	got, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if len(got.CustomActions) != 0 {
+		t.Errorf("reloaded custom_actions = %+v, want empty slice", got.CustomActions)
 	}
 }
