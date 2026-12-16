@@ -9,8 +9,8 @@ import (
 	"github.com/nomad-software/fml/internal/config"
 	"github.com/nomad-software/qute"
 	"github.com/nomad-software/qute/qtgui"
-	"github.com/nomad-software/qute/qutetest"
 	"github.com/nomad-software/qute/qtwidgets"
+	"github.com/nomad-software/qute/qutetest"
 )
 
 func appWindowColour() string {
@@ -123,13 +123,13 @@ func TestThemeSwitchingAndSettingsTab(t *testing.T) {
 			return
 		}
 
-		// Verify tab order (General, Columns, User interface) and default theme.
+		// Verify tab order (General, Columns, Actions, User interface) and default theme.
 		s := w.newSettingsDialog()
-		if s.tabs.Count() != 3 || s.tabs.TabText(1) != "Columns" || s.tabs.TabText(2) != "User interface" {
-			t.Errorf("tabs = %d (%q, %q, %q), want 3 (General, Columns, User interface)",
-				s.tabs.Count(), s.tabs.TabText(0), s.tabs.TabText(1), s.tabs.TabText(2))
+		if s.tabs.Count() != 4 || s.tabs.TabText(1) != "Columns" || s.tabs.TabText(2) != "Actions" || s.tabs.TabText(3) != "User interface" {
+			t.Errorf("tabs = %d (%q, %q, %q, %q), want 4 (General, Columns, Actions, User interface)",
+				s.tabs.Count(), s.tabs.TabText(0), s.tabs.TabText(1), s.tabs.TabText(2), s.tabs.TabText(3))
 		}
-		if !s.tabs.Widget(2).IsAncestorOf(s.theme.AsQWidget()) {
+		if !s.tabs.Widget(3).IsAncestorOf(s.theme.AsQWidget()) {
 			t.Errorf("theme combo box is not inside the User interface tab")
 		}
 		if s.theme.Count() != len(themes) || s.theme.CurrentText() != "Follow the system" {
@@ -162,13 +162,13 @@ func TestThemeSwitchingAndSettingsTab(t *testing.T) {
 
 		if shotDir != "" {
 			_ = qute.SaveScreenshot(w.QMainWindow(), filepath.Join(shotDir, "window_dark.png"))
-			s.tabs.SetCurrentIndex(2)
+			s.tabs.SetCurrentIndex(3)
 			s.dlg.Show()
 			qutetest.Wait(40)
 			_ = qute.SaveScreenshot(s.dlg, filepath.Join(shotDir, "settings_ui_dark.png"))
-			s.tabs.SetCurrentIndex(1)
+			s.tabs.SetCurrentIndex(2)
 			qutetest.Wait(40)
-			_ = qute.SaveScreenshot(s.dlg, filepath.Join(shotDir, "settings_cols_dark.png"))
+			_ = qute.SaveScreenshot(s.dlg, filepath.Join(shotDir, "settings_actions_dark.png"))
 		}
 
 		// Switch to Light theme via Settings dialog.
@@ -190,12 +190,12 @@ func TestThemeSwitchingAndSettingsTab(t *testing.T) {
 
 		if shotDir != "" {
 			_ = qute.SaveScreenshot(w.QMainWindow(), filepath.Join(shotDir, "window_light.png"))
-			s.tabs.SetCurrentIndex(2)
+			s.tabs.SetCurrentIndex(3)
 			qutetest.Wait(40)
 			_ = qute.SaveScreenshot(s.dlg, filepath.Join(shotDir, "settings_ui_light.png"))
-			s.tabs.SetCurrentIndex(1)
+			s.tabs.SetCurrentIndex(2)
 			qutetest.Wait(40)
-			_ = qute.SaveScreenshot(s.dlg, filepath.Join(shotDir, "settings_cols_light.png"))
+			_ = qute.SaveScreenshot(s.dlg, filepath.Join(shotDir, "settings_actions_light.png"))
 		}
 
 		// Switch back to Follow the system and verify original style/colour restored.

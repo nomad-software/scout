@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 const (
@@ -32,11 +33,26 @@ const (
 	AlignRight = "right"
 )
 
+// CustomActionTarget values stored in settings.json under custom_actions[].target.
+const (
+	CustomActionAll     = "all"
+	CustomActionFiles   = "files"
+	CustomActionFolders = "folders"
+)
+
+// CustomAction defines a user-configured command shown in the right-click context menu.
+type CustomAction struct {
+	Name    string `json:"name"`
+	Command string `json:"command"`
+	Target  string `json:"target,omitempty"`
+}
+
 // Settings holds persistent user preferences stored in ~/.config/fml/settings.json.
 type Settings struct {
-	Window WindowSettings `json:"window"`
-	View   ViewSettings   `json:"view"`
-	UI     UISettings     `json:"ui"`
+	Window        WindowSettings `json:"window"`
+	View          ViewSettings   `json:"view"`
+	UI            UISettings     `json:"ui"`
+	CustomActions []CustomAction `json:"custom_actions,omitempty"`
 }
 
 // UISettings stores user interface preferences.
@@ -55,12 +71,12 @@ type WindowSettings struct {
 
 // ViewSettings stores list view preferences.
 type ViewSettings struct {
-	ShowHidden      bool           `json:"show_hidden"`
-	ShowFolderSizes bool           `json:"show_folder_sizes"`
-	SizeFormat      string         `json:"size_format"`
-	DateFormat      string         `json:"date_format"`
-	SortColumn      string         `json:"sort_column"`
-	SortOrder       string         `json:"sort_order"`
+	ShowHidden       bool              `json:"show_hidden"`
+	ShowFolderSizes  bool              `json:"show_folder_sizes"`
+	SizeFormat       string            `json:"size_format"`
+	DateFormat       string            `json:"date_format"`
+	SortColumn       string            `json:"sort_column"`
+	SortOrder        string            `json:"sort_order"`
 	FoldersFirst     bool              `json:"folders_first"`
 	Columns          []string          `json:"columns"`
 	ColumnWidths     map[string]int    `json:"column_widths"`
@@ -275,5 +291,22 @@ func (s *Settings) normalize() {
 	case ThemeSystem, ThemeLight, ThemeDark:
 	default:
 		s.UI.Theme = def.UI.Theme
+	}
+	if len(s.CustomActions) > 0 {
+		cleaned := make([]CustomAction, 0, len(s.CustomActions))
+		for _, act := range s.CustomActions {
+			act.Name = strings.TrimSpace(act.Name)
+			act.Command = strings.TrimSpace(act.Command)
+			if act.Name == "" || act.Command == "" {
+				continue
+			}
+			switch act.Target {
+			case CustomActionAll, CustomActionFiles, CustomActionFolders:
+			default:
+				act.Target = CustomActionAll
+			}
+			cleaned = append(cleaned, act)
+		}
+		s.CustomActions = cleaned
 	}
 }

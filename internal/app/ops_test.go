@@ -1,0 +1,520 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nomad-software/fml/internal/bridge"
+	"github.com/nomad-software/fml/internal/config"
+	"github.com/nomad-software/fml/internal/ops"
+	"github.com/nomad-software/gokio/kiocore"
+	"github.com/nomad-software/gokio/kiowidgets"
+	"github.com/nomad-software/qute"
+	"github.com/nomad-software/qute/qtcore"
+	"github.com/nomad-software/qute/qtgui"
+	"github.com/nomad-software/qute/qtwidgets"
+	"github.com/nomad-software/qute/qutetest"
+)
+
+func selectRowByName(w *MainWindow, target string) bool {
+	tv := w.Tree().Widget()
+	model := tv.Model()
+	for row := 0; row < model.RowCount(); row++ {
+		idx := model.Index(row, 0)
+		if name, _ := idx.Data().Value().(string); name == target {
+			tv.SelectionModel().Select(idx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+			tv.SetCurrentIndex(idx)
+			return true
+		}
+	}
+	return false
+}
+
+func TestCopyCutPasteAndUndo(t *testing.T) {
+	root := makeFixtureDir(t)
+	betaDir := filepath.Join(root, "beta")
+	betaURL := bridge.NormalizeLocationURL(betaDir)
+	readmePath := filepath.Join(root, "readme.md")
+	copiedPath := filepath.Join(betaDir, "readme.md")
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+
+		mgr := kiowidgets.FileUndoManagerSelf()
+		recorded := 0
+		undone := 0
+		c1 := mgr.OnJobRecordingFinished(func(kiowidgets.FileUndoManagerCommandType) { recorded++ })
+		defer c1.Disconnect()
+		c2 := mgr.OnUndoJobFinished(func() { undone++ })
+		defer c2.Disconnect()
+
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 3 }, 5*time.Second) {
+			t.Errorf("expected 3 rows, got %d", w.Tree().RowCount())
+			return
+		}
+		if !selectRowByName(w, "readme.md") {
+			t.Errorf("readme.md not found in tree")
+			return
+		}
+
+		// Copy readme.md and paste into beta/.
+		w.CopySelected()
+		if !ops.CanPaste() {
+			t.Errorf("CanPaste() = false after CopySelected")
+			return
+		}
+		if ops.IsClipboardCut() {
+			t.Errorf("IsClipboardCut() = true after CopySelected")
+		}
+		beforeRec := recorded
+		w.PasteInto(betaURL)
+		if !waitUntil(func() bool {
+			_, err := os.Stat(copiedPath)
+			return err == nil && recorded > beforeRec
+		}, 5*time.Second) {
+			t.Errorf("copied file %s did not appear/record (recorded=%d)", copiedPath, recorded)
+			return
+		}
+		if _, err := os.Stat(readmePath); err != nil {
+			t.Errorf("source file missing after copy: %v", err)
+		}
+
+		// Undo copy via FileUndoManager.
+		if !ops.CanUndo() {
+			t.Errorf("CanUndo() = false after Copy+Paste")
+			return
+		}
+		beforeUndo := undone
+		if !w.Undo() {
+			t.Errorf("Undo() returned false")
+			return
+		}
+		if !waitUntil(func() bool {
+			_, err := os.Stat(copiedPath)
+			return os.IsNotExist(err) && undone > beforeUndo
+		}, 5*time.Second) {
+			t.Errorf("copied file %s still exists after Undo (undone=%d)", copiedPath, undone)
+			return
+		}
+
+		// Cut readme.md and paste into beta/ (move).
+		if !selectRowByName(w, "readme.md") {
+			t.Errorf("readme.md not selectable for cut")
+			return
+		}
+		w.CutSelected()
+		if !ops.IsClipboardCut() {
+			t.Errorf("IsClipboardCut() = false after CutSelected")
+		}
+		beforeRec = recorded
+		w.PasteInto(betaURL)
+		if !waitUntil(func() bool {
+			_, dstErr := os.Stat(copiedPath)
+			_, srcErr := os.Stat(readmePath)
+			return dstErr == nil && os.IsNotExist(srcErr) && recorded > beforeRec
+		}, 5*time.Second) {
+			t.Errorf("cut+paste did not move/record readme.md to beta/ (recorded=%d)", recorded)
+			return
+		}
+
+		// Undo move restores readme.md to root.
+		if !ops.CanUndo() {
+			t.Errorf("CanUndo() = false after Cut+Paste")
+			return
+		}
+		beforeUndo = undone
+		w.Undo()
+		if !waitUntil(func() bool {
+			_, srcErr := os.Stat(readmePath)
+			_, dstErr := os.Stat(copiedPath)
+			return srcErr == nil && os.IsNotExist(dstErr) && undone > beforeUndo
+		}, 5*time.Second) {
+			t.Errorf("Undo after cut+paste did not restore readme.md (undone=%d)", undone)
+		}
+	})
+}
+
+func TestInlineRenameAndUndo(t *testing.T) {
+	root := makeFixtureDir(t)
+	oldPath := filepath.Join(root, "readme.md")
+	newPath := filepath.Join(root, "notes.md")
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 3 }, 5*time.Second) {
+			t.Errorf("expected 3 rows, got %d", w.Tree().RowCount())
+			return
+		}
+		if !selectRowByName(w, "readme.md") {
+			t.Errorf("readme.md not found")
+			return
+		}
+
+		if !w.RenameSelected() {
+			t.Errorf("RenameSelected() returned false")
+			return
+		}
+		qutetest.Wait(40)
+
+		// Find the active inline QLineEdit inside the tree viewport and verify stem selection.
+		var editor *qtwidgets.QLineEdit
+		for _, child := range w.Tree().Widget().Viewport().Children() {
+			if le := qtwidgets.QLineEditCast(child); le != nil && le.IsVisible() {
+				editor = le
+				break
+			}
+		}
+		if editor == nil {
+			t.Errorf("inline rename QLineEdit not found")
+			return
+		}
+		if got := editor.SelectedText(); got != "readme" {
+			t.Errorf("selected stem = %q, want %q", got, "readme")
+		}
+
+		mgr := kiowidgets.FileUndoManagerSelf()
+		recorded := 0
+		undone := 0
+		c1 := mgr.OnJobRecordingFinished(func(kiowidgets.FileUndoManagerCommandType) { recorded++ })
+		defer c1.Disconnect()
+		c2 := mgr.OnUndoJobFinished(func() { undone++ })
+		defer c2.Disconnect()
+
+		beforeRec := recorded
+		editor.SetText("notes.md")
+		qutetest.Key(editor, qtcore.Key_Return, 0)
+
+		if !waitUntil(func() bool {
+			_, newErr := os.Stat(newPath)
+			_, oldErr := os.Stat(oldPath)
+			return newErr == nil && os.IsNotExist(oldErr) && recorded > beforeRec
+		}, 5*time.Second) {
+			t.Errorf("inline rename did not rename/record readme.md -> notes.md (recorded=%d)", recorded)
+			return
+		}
+
+		// Undo rename restores readme.md.
+		if !ops.CanUndo() {
+			t.Errorf("CanUndo() = false after Rename")
+			return
+		}
+		beforeUndo := undone
+		w.Undo()
+		if !waitUntil(func() bool {
+			_, oldErr := os.Stat(oldPath)
+			_, newErr := os.Stat(newPath)
+			return oldErr == nil && os.IsNotExist(newErr) && undone > beforeUndo
+		}, 5*time.Second) {
+			t.Errorf("Undo after rename did not restore readme.md (undone=%d)", undone)
+		}
+	})
+}
+
+func TestTrashConfirmationAndUndo(t *testing.T) {
+	// Point HOME and XDG_DATA_HOME at a temp dir on the same filesystem as root
+	// so kio_trash uses an isolated home trash instead of the user's real Trash
+	// (and works even when /tmp is a separate tmpfs mount).
+	fakeHome := t.TempDir()
+	xdgData := filepath.Join(fakeHome, ".local", "share")
+	if err := os.MkdirAll(xdgData, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("XDG_DATA_HOME", xdgData)
+
+	root := t.TempDir()
+	victim := filepath.Join(root, "trashme.txt")
+	if err := os.WriteFile(victim, []byte("bye"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+
+		mgr := kiowidgets.FileUndoManagerSelf()
+		recorded := 0
+		undone := 0
+		c1 := mgr.OnJobRecordingFinished(func(kiowidgets.FileUndoManagerCommandType) { recorded++ })
+		defer c1.Disconnect()
+		c2 := mgr.OnUndoJobFinished(func() { undone++ })
+		defer c2.Disconnect()
+
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 1 }, 5*time.Second) {
+			t.Errorf("expected 1 row, got %d", w.Tree().RowCount())
+			return
+		}
+		if !selectRowByName(w, "trashme.txt") {
+			t.Errorf("trashme.txt not found")
+			return
+		}
+
+		clickModalButton := func(wantTrash bool) {
+			timer := qtcore.NewQTimer(w.win)
+			timer.SetSingleShot(true)
+			timer.SetInterval(60)
+			timer.OnTimeout(func() {
+				top := qtwidgets.QApplicationActiveModalWidget()
+				if top == nil {
+					return
+				}
+				var visit func(o *qtcore.QObject) bool
+				visit = func(o *qtcore.QObject) bool {
+					if box := qtwidgets.QDialogButtonBoxCast(o); box != nil {
+						if wantTrash {
+							for _, std := range []qtwidgets.QDialogButtonBoxStandardButton{
+								qtwidgets.QDialogButtonBoxYes,
+								qtwidgets.QDialogButtonBoxOk,
+							} {
+								if btn := box.Button(std); btn != nil {
+									qutetest.Click(btn)
+									return true
+								}
+							}
+						} else if btn := box.Button(qtwidgets.QDialogButtonBoxCancel); btn != nil {
+							qutetest.Click(btn)
+							return true
+						}
+					}
+					if btn := qtwidgets.QPushButtonCast(o); btn != nil {
+						txt := strings.ReplaceAll(strings.ToLower(btn.Text()), "&", "")
+						if wantTrash && (strings.Contains(txt, "trash") || strings.Contains(txt, "wastebin") || strings.Contains(txt, "move") || txt == "yes") {
+							qutetest.Click(btn)
+							return true
+						}
+						if !wantTrash && (txt == "cancel" || txt == "no") {
+							qutetest.Click(btn)
+							return true
+						}
+					}
+					for _, c := range o.Children() {
+						if visit(c) {
+							return true
+						}
+					}
+					return false
+				}
+				visit(top.AsQObject())
+			})
+			timer.Start()
+		}
+
+		// Cancel Move to Trash -> file stays intact.
+		cancelDone := false
+		clickModalButton(false)
+		ops.Trash(w.fileTree.SelectedURLs(), w.win.Ptr(), kiocore.AskUserActionInterfaceForceConfirmation, func(errMsg string) {
+			if errMsg != "" {
+				t.Errorf("unexpected error on cancelled Trash: %s", errMsg)
+			}
+			cancelDone = true
+		})
+		if !waitUntil(func() bool { return cancelDone }, 5*time.Second) {
+			t.Errorf("cancelled Trash job did not finish")
+			return
+		}
+		if _, err := os.Stat(victim); err != nil {
+			t.Errorf("file removed despite cancelling Trash confirmation: %v", err)
+			return
+		}
+
+		// Confirm Move to Trash -> file is trashed, then Undo restores it cleanly.
+		beforeRec := recorded
+		confirmDone := false
+		clickModalButton(true)
+		ops.Trash(w.fileTree.SelectedURLs(), w.win.Ptr(), kiocore.AskUserActionInterfaceForceConfirmation, func(errMsg string) {
+			if errMsg != "" {
+				t.Errorf("unexpected error on confirmed Trash: %s", errMsg)
+			}
+			confirmDone = true
+		})
+		if !waitUntil(func() bool {
+			_, err := os.Stat(victim)
+			return confirmDone && os.IsNotExist(err) && recorded > beforeRec
+		}, 5*time.Second) {
+			t.Errorf("file %s still exists after confirming Trash (confirmDone=%v, recorded=%d)", victim, confirmDone, recorded)
+			return
+		}
+
+		beforeUndo := undone
+		w.Undo()
+		if !waitUntil(func() bool {
+			_, err := os.Stat(victim)
+			return err == nil && undone > beforeUndo
+		}, 5*time.Second) {
+			t.Errorf("Undo did not restore trashed file %s (undone=%d)", victim, undone)
+		}
+	})
+}
+
+func TestContextMenuAndCustomActions(t *testing.T) {
+	root := makeFixtureDir(t)
+	outFile := filepath.Join(t.TempDir(), "custom_action_out.txt")
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+	shotDir := os.Getenv("FML_M2_SHOT_DIR")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 3 }, 5*time.Second) {
+			t.Errorf("expected 3 rows, got %d", w.Tree().RowCount())
+			return
+		}
+
+		// Configure custom actions via the Settings dialog Actions tab and persist.
+		s := w.newSettingsDialog()
+		defer s.dlg.Delete()
+		if s.tabs.TabText(2) != "Actions" {
+			t.Errorf("tab 2 = %q, want %q", s.tabs.TabText(2), "Actions")
+		}
+		s.customActions = []config.CustomAction{
+			{
+				Name:    "Record Selected",
+				Command: `printf '%s\n' "$@" > ` + "'" + outFile + "'",
+				Target:  config.CustomActionFiles,
+			},
+			{
+				Name:    "Open Terminal Here",
+				Command: "konsole --workdir %d",
+				Target:  config.CustomActionFolders,
+			},
+		}
+		s.refreshActions(0)
+		if s.actionsTable.RowCount() != 2 {
+			t.Errorf("actionsTable rows = %d, want 2", s.actionsTable.RowCount())
+		}
+		if !s.apply() {
+			t.Errorf("settings apply() failed")
+			return
+		}
+		if shotDir != "" {
+			s.tabs.SetCurrentIndex(2)
+			s.dlg.Show()
+			qutetest.Wait(40)
+			_ = qute.SaveScreenshot(s.dlg, filepath.Join(shotDir, "settings_actions.png"))
+			s.dlg.Hide()
+		}
+
+		saved, err := config.LoadFrom(cfgPath)
+		if err != nil || len(saved.CustomActions) != 2 || saved.CustomActions[0].Name != "Record Selected" {
+			t.Errorf("saved custom actions = %+v (err=%v)", saved.CustomActions, err)
+		}
+
+		// Build context menu for a selected file (readme.md).
+		if !selectRowByName(w, "readme.md") {
+			t.Errorf("readme.md not found")
+			return
+		}
+		fileItems := w.fileTree.SelectedItems()
+		menu := w.buildContextMenu(fileItems)
+		defer menu.Delete()
+
+		findAction := func(m *qtwidgets.QMenu, label string) *qtgui.QAction {
+			for _, a := range m.Actions() {
+				clean := strings.ReplaceAll(a.Text(), "&", "")
+				if clean == label {
+					return a
+				}
+			}
+			return nil
+		}
+
+		for _, want := range []string{"Open With", "Cut", "Copy", "Rename", "Move to Trash", "Record Selected", "Properties"} {
+			if findAction(menu, want) == nil {
+				t.Errorf("file context menu missing action %q", want)
+			}
+		}
+		if findAction(menu, "Delete Permanently") != nil {
+			t.Errorf("file context menu unexpectedly contains Delete Permanently")
+		}
+		// Top-level "Open" and "Open with <App>" must NOT appear; only the "Open With" submenu.
+		if findAction(menu, "Open") != nil {
+			t.Errorf("file context menu unexpectedly contains top-level Open action")
+		}
+		for _, a := range menu.Actions() {
+			clean := strings.ReplaceAll(a.Text(), "&", "")
+			if strings.HasPrefix(clean, "Open with ") {
+				t.Errorf("file context menu unexpectedly contains top-level %q", clean)
+			}
+		}
+		// Verify Open With has a submenu containing applications/Other Application.
+		var openWithSub *qtwidgets.QMenu
+		for _, child := range menu.Children() {
+			if sub := qtwidgets.QMenuCast(child); sub != nil {
+				openWithSub = sub
+				break
+			}
+		}
+		if openWithSub == nil || len(openWithSub.Actions()) == 0 {
+			t.Errorf("Open With submenu missing or empty")
+		}
+		// KDE service menus and file item action plugins must NOT appear.
+		for _, unwanted := range []string{"Compress", "Extract", "Share", "Assign Tags", "Activities", "Hide"} {
+			if findAction(menu, unwanted) != nil {
+				t.Errorf("file context menu unexpectedly contains KDE plugin/service action %q", unwanted)
+			}
+		}
+		// Folder-only action must NOT appear for a file selection.
+		if findAction(menu, "Open Terminal Here") != nil {
+			t.Errorf("folder-only action unexpectedly shown for file selection")
+		}
+
+		// Trigger custom action and verify it received readme.md as argument.
+		customAct := findAction(menu, "Record Selected")
+		if customAct != nil {
+			customAct.Trigger()
+			if !waitUntil(func() bool {
+				data, err := os.ReadFile(outFile)
+				return err == nil && strings.TrimSpace(string(data)) == filepath.Join(root, "readme.md")
+			}, 5*time.Second) {
+				data, _ := os.ReadFile(outFile)
+				t.Errorf("custom action output = %q, want %q", strings.TrimSpace(string(data)), filepath.Join(root, "readme.md"))
+			}
+		}
+
+		// Build empty-space context menu and verify folder custom action + New Folder + Undo + Properties.
+		emptyMenu := w.buildContextMenu(nil)
+		defer emptyMenu.Delete()
+		for _, want := range []string{"New Folder…", "New Empty File…", "Open Terminal Here", "Properties"} {
+			if findAction(emptyMenu, want) == nil {
+				t.Errorf("empty-space context menu missing action %q", want)
+			}
+		}
+		if findAction(emptyMenu, "Record Selected") != nil {
+			t.Errorf("file-only action unexpectedly shown for empty space")
+		}
+	})
+}

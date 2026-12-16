@@ -1,0 +1,220 @@
+package app
+
+import (
+	"strings"
+
+	"github.com/nomad-software/fml/internal/config"
+	"github.com/nomad-software/fml/internal/ops"
+	"github.com/nomad-software/gokio/kiocore"
+	"github.com/nomad-software/gokio/kiowidgets"
+	"github.com/nomad-software/qute/qtcore"
+	"github.com/nomad-software/qute/qtgui"
+	"github.com/nomad-software/qute/qtwidgets"
+)
+
+func (w *MainWindow) showContextMenu(globalPos qtcore.QPoint, clicked *kiocore.KFileItem) {
+	items := w.fileTree.SelectedItems()
+	if len(items) == 0 && clicked != nil && !clicked.IsNull() {
+		items = []*kiocore.KFileItem{clicked}
+	}
+	menu := w.buildContextMenu(items)
+	defer menu.DeleteLater()
+	menu.ExecAt(globalPos)
+}
+
+func (w *MainWindow) buildContextMenu(items []*kiocore.KFileItem) *qtwidgets.QMenu {
+	menu := qtwidgets.NewQMenu(w.win)
+	menu.SetObjectName("fileTreeContextMenu")
+
+	if len(items) == 0 {
+		w.populateEmptyContextMenu(menu)
+		return menu
+	}
+
+	w.populateSelectionContextMenu(menu, items)
+	return menu
+}
+
+func (w *MainWindow) populateEmptyContextMenu(menu *qtwidgets.QMenu) {
+	newFolder := menu.AddActionText("New Folder…")
+	newFolder.OnTriggered(func(bool) { w.promptNewFolder() })
+
+	newFile := menu.AddActionText("New Empty File…")
+	newFile.OnTriggered(func(bool) { w.promptNewFile() })
+
+	menu.AddSeparator()
+
+	pasteText, canPaste := ops.PasteLabel(w.loadedURL)
+	pasteAct := menu.AddActionText(pasteText)
+	pasteAct.SetEnabled(canPaste)
+	pasteAct.OnTriggered(func(bool) { w.PasteInto(w.loadedURL) })
+
+	undoText := "Undo"
+	canUndo := ops.CanUndo()
+	if canUndo {
+		if t := ops.UndoText(); t != "" {
+			undoText = t
+		}
+	}
+	undoAct := menu.AddActionText(undoText)
+	undoAct.SetEnabled(canUndo)
+	undoAct.OnTriggered(func(bool) { w.Undo() })
+
+	w.appendCustomActions(menu, nil, w.loadedURL)
+
+	menu.AddSeparator()
+
+	props := menu.AddActionText("Properties")
+	props.OnTriggered(func(bool) {
+		ops.ShowProperties(nil, w.loadedURL, w.win.Ptr())
+	})
+}
+
+func (w *MainWindow) populateSelectionContextMenu(menu *qtwidgets.QMenu, items []*kiocore.KFileItem) {
+	w.addOpenWithMenu(menu, items)
+	menu.AddSeparator()
+
+	cutAct := menu.AddActionText("Cut")
+	cutAct.OnTriggered(func(bool) { w.CutSelected() })
+
+	copyAct := menu.AddActionText("Copy")
+	copyAct.OnTriggered(func(bool) { w.CopySelected() })
+
+	pasteTarget := w.fileTree.TargetDirURL()
+	pasteLabel, canPaste := ops.PasteLabel(pasteTarget)
+	if len(items) == 1 && items[0].IsDir() {
+		pasteTarget = items[0].Url()
+		pasteLabel, canPaste = ops.PasteLabel(pasteTarget)
+		if pasteLabel == "Paste" {
+			pasteLabel = "Paste Into Folder"
+		}
+	}
+	pasteAct := menu.AddActionText(pasteLabel)
+	pasteAct.SetEnabled(canPaste)
+	pasteAct.OnTriggered(func(bool) { w.PasteInto(pasteTarget) })
+
+	menu.AddSeparator()
+
+	renameAct := menu.AddActionText("Rename")
+	renameAct.SetEnabled(len(items) == 1)
+	renameAct.OnTriggered(func(bool) { w.RenameSelected() })
+
+	trashAct := menu.AddActionText("Move to Trash")
+	trashAct.OnTriggered(func(bool) { w.TrashSelected() })
+
+	w.appendCustomActions(menu, items, pasteTarget)
+
+	menu.AddSeparator()
+
+	propsAct := menu.AddActionText("Properties")
+	propsAct.OnTriggered(func(bool) {
+		ops.ShowProperties(items, w.loadedURL, w.win.Ptr())
+	})
+}
+
+// addOpenWithMenu adds a single "Open With" submenu populated via KDE's
+// KFileItemActions, folding any top-level "Open with <App>" entry into the
+// submenu so only the submenu appears at top level.
+func (w *MainWindow) addOpenWithMenu(menu *qtwidgets.QMenu, items []*kiocore.KFileItem) {
+	fia := kiowidgets.NewKFileItemActions(menu.Ptr())
+	fia.SetParentWidget(w.win.Ptr())
+	props := kiocore.NewKFileItemListPropertiesWithKFileItems(items)
+	defer props.Delete()
+	fia.SetItemListProperties(props)
+
+	fia.InsertOpenWithActionsTo(nil, menu.Ptr(), nil)
+
+	// Locate the "Open With" submenu created by KFileItemActions, if any.
+	var openWithSub *qtwidgets.QMenu
+	for _, child := range menu.Children() {
+		if sub := qtwidgets.QMenuCast(child); sub != nil {
+			openWithSub = sub
+			break
+		}
+	}
+
+	if openWithSub != nil {
+		subActPtr := openWithSub.MenuAction().Ptr()
+		var promoted []*qtgui.QAction
+		for _, a := range menu.Actions() {
+			if a.Ptr() == subActPtr {
+				continue
+			}
+			menu.RemoveAction(a)
+			if !a.IsSeparator() {
+				a.SetText(stripOpenWithPrefix(a.Text()))
+				promoted = append(promoted, a)
+			}
+		}
+		if len(promoted) > 0 {
+			existing := openWithSub.Actions()
+			var first *qtgui.QAction
+			if len(existing) > 0 {
+				first = existing[0]
+			}
+			for _, a := range promoted {
+				openWithSub.InsertAction(first, a)
+			}
+		}
+		return
+	}
+
+	// KFileItemActions did not create a submenu (0 or 1 associated app).
+	// Wrap any inserted actions inside an "Open With" submenu.
+	inserted := menu.Actions()
+	for _, a := range inserted {
+		menu.RemoveAction(a)
+	}
+	openWithSub = menu.AddMenuTitle("Open With")
+	addedAny := false
+	for _, a := range inserted {
+		if a.IsSeparator() {
+			continue
+		}
+		a.SetText(stripOpenWithPrefix(a.Text()))
+		openWithSub.AddAction(a)
+		addedAny = true
+	}
+	if !addedAny {
+		urls := make([]string, 0, len(items))
+		for _, it := range items {
+			if it != nil && !it.IsNull() {
+				urls = append(urls, it.Url())
+			}
+		}
+		other := openWithSub.AddActionText("Other Application…")
+		other.OnTriggered(func(bool) {
+			ops.ShowOpenWithDialog(urls, w.win.Ptr(), w.showError)
+		})
+	}
+}
+
+func stripOpenWithPrefix(text string) string {
+	clean := strings.ReplaceAll(text, "&", "")
+	for _, prefix := range []string{"Open with ", "Open With "} {
+		if strings.HasPrefix(clean, prefix) {
+			return strings.TrimSpace(clean[len(prefix):])
+		}
+	}
+	return text
+}
+
+func (w *MainWindow) appendCustomActions(menu *qtwidgets.QMenu, items []*kiocore.KFileItem, dirURL string) {
+	var matching []config.CustomAction
+	for _, act := range w.cfg.CustomActions {
+		if ops.CustomActionMatches(act, items) {
+			matching = append(matching, act)
+		}
+	}
+	if len(matching) == 0 {
+		return
+	}
+	menu.AddSeparator()
+	for _, act := range matching {
+		a := act
+		menuAct := menu.AddActionText(a.Name)
+		menuAct.OnTriggered(func(bool) {
+			ops.RunCustomAction(a, items, dirURL, w.showError)
+		})
+	}
+}

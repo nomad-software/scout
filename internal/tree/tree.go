@@ -10,6 +10,7 @@ import (
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiofilewidgets"
 	"github.com/nomad-software/gokio/kiowidgets"
+	"github.com/nomad-software/qute"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qtwidgets"
@@ -41,6 +42,7 @@ type displayProxy struct {
 	sizeFormat      string
 	dateFormat      string
 	alignments      map[string]string
+	onRename        func(item *kiocore.KFileItem, newName string)
 }
 
 func cloneAlignments(src map[string]string) map[string]string {
@@ -153,9 +155,37 @@ func (p *displayProxy) MapToSource(proxyIndex *qtcore.QModelIndex) *qtcore.QMode
 func (p *displayProxy) Flags(index *qtcore.QModelIndex) qtcore.ItemFlags {
 	if index != nil && index.IsValid() && index.Column() == trailingCol {
 		col0 := p.CreateIndexWithUint64(index.Row(), 0, index.InternalId())
-		return p.Super().Flags(col0)
+		return p.Super().Flags(col0) &^ qtcore.ItemIsEditable
 	}
-	return p.Super().Flags(index)
+	flags := p.Super().Flags(index)
+	if index != nil && index.IsValid() {
+		if index.Column() == int(kiowidgets.KDirModelName) {
+			flags |= qtcore.ItemIsEditable
+		} else {
+			flags &^= qtcore.ItemIsEditable
+		}
+	}
+	return flags
+}
+
+func (p *displayProxy) SetData(index *qtcore.QModelIndex, value *qtcore.QVariant, role int) bool {
+	if role != int(qtcore.EditRole) || index == nil || !index.IsValid() || index.Column() != int(kiowidgets.KDirModelName) {
+		return p.Super().SetData(index, value, role)
+	}
+	newName, _ := value.Value().(string)
+	newName = strings.TrimSpace(newName)
+	item := p.itemForProxyIndex(index)
+	if item == nil || item.IsNull() {
+		return false
+	}
+	if newName == "" || newName == item.Name() || newName == "." || newName == ".." || strings.Contains(newName, "/") {
+		return false
+	}
+	if p.onRename != nil {
+		p.onRename(item, newName)
+		return true
+	}
+	return false
 }
 
 func (p *displayProxy) HeaderData(section int, orientation qtcore.Orientations, role int) *qtcore.QVariant {
@@ -411,6 +441,27 @@ func (d *hiddenFadeDelegate) SizeHint(option *qtwidgets.QStyleOptionViewItem, in
 	return sz
 }
 
+func (d *hiddenFadeDelegate) SetEditorData(editor *qtwidgets.QWidget, index *qtcore.QModelIndex) {
+	d.Super().SetEditorData(editor, index)
+	le := qtwidgets.QLineEditCast(editor)
+	if le == nil || !le.Alive() {
+		return
+	}
+	item := d.display.itemForProxyIndex(index)
+	name := le.Text()
+	selLen := len(name)
+	if item != nil && !item.IsNull() && !item.IsDir() {
+		if dot := strings.LastIndex(name, "."); dot > 0 {
+			selLen = dot
+		}
+	}
+	qute.Post(func() {
+		if le.Alive() {
+			le.SetSelection(0, selLen)
+		}
+	})
+}
+
 func (d *hiddenFadeDelegate) paintPaddedText(painter *qtgui.QPainter, option *qtwidgets.QStyleOptionViewItem, index *qtcore.QModelIndex) {
 	widget := option.Widget()
 	var style *qtwidgets.QStyle
@@ -515,6 +566,8 @@ type FileTree struct {
 	onOpenFile    func(item *kiocore.KFileItem)
 	onStatus      func(Status)
 	onPrefsChange func()
+	onRename      func(item *kiocore.KFileItem, newName string)
+	onContextMenu func(globalPos qtcore.QPoint, clickedItem *kiocore.KFileItem)
 }
 
 // New constructs a FileTree parented to parent and applies initial view preferences.
@@ -587,6 +640,11 @@ func New(parent qtwidgets.QWidgetLike, prefs config.ViewSettings) *FileTree {
 	}
 
 	ft.applyPrefs(prefs, false)
+	disp.onRename = func(item *kiocore.KFileItem, newName string) {
+		if ft.onRename != nil {
+			ft.onRename(item, newName)
+		}
+	}
 	ft.wireSignals()
 	return ft
 }
@@ -624,6 +682,57 @@ func (ft *FileTree) OnStatus(f func(Status)) {
 // OnPrefsChange registers a callback invoked when the user resizes columns or changes sort order.
 func (ft *FileTree) OnPrefsChange(f func()) {
 	ft.onPrefsChange = f
+}
+
+// OnRename registers a callback invoked when the user commits an inline rename.
+func (ft *FileTree) OnRename(f func(item *kiocore.KFileItem, newName string)) {
+	ft.onRename = f
+}
+
+// OnContextMenu registers a callback invoked on right-click in the file tree.
+// clickedItem is nil when right-clicking empty space.
+func (ft *FileTree) OnContextMenu(f func(globalPos qtcore.QPoint, clickedItem *kiocore.KFileItem)) {
+	ft.onContextMenu = f
+}
+
+// StartRename opens the inline rename editor on the currently selected item's Name cell.
+func (ft *FileTree) StartRename() bool {
+	sel := ft.view.SelectionModel()
+	var idx *qtcore.QModelIndex
+	if sel != nil {
+		rows := sel.SelectedRows()
+		if len(rows) != 1 {
+			return false
+		}
+		idx = rows[0]
+	} else {
+		idx = ft.view.CurrentIndex()
+	}
+	if idx == nil || !idx.IsValid() {
+		return false
+	}
+	nameIdx := idx.SiblingAtColumn(int(kiowidgets.KDirModelName))
+	if nameIdx == nil || !nameIdx.IsValid() {
+		return false
+	}
+	ft.view.SetCurrentIndex(nameIdx)
+	ft.view.Edit(nameIdx)
+	return true
+}
+
+// SelectedURLs returns the KIO URLs of all currently selected rows.
+func (ft *FileTree) SelectedURLs() []string {
+	items := ft.SelectedItems()
+	if len(items) == 0 {
+		return nil
+	}
+	urls := make([]string, 0, len(items))
+	for _, it := range items {
+		if u := it.Url(); u != "" {
+			urls = append(urls, u)
+		}
+	}
+	return urls
 }
 
 // OpenURL loads url into the tree root.
@@ -982,6 +1091,26 @@ func (ft *FileTree) applyPrefs(prefs config.ViewSettings, refitModified bool) {
 func (ft *FileTree) wireSignals() {
 	ft.view.OnDoubleClicked(func(idx *qtcore.QModelIndex) {
 		ft.activateIndex(idx)
+	})
+
+	ft.view.SetContextMenuPolicy(qtcore.CustomContextMenu)
+	ft.view.OnCustomContextMenuRequested(func(pos qtcore.QPoint) {
+		if ft.onContextMenu == nil {
+			return
+		}
+		idx := ft.view.IndexAt(pos)
+		var clicked *kiocore.KFileItem
+		if idx != nil && idx.IsValid() {
+			sel := ft.view.SelectionModel()
+			if sel != nil && !sel.IsSelected(idx) {
+				sel.Select(idx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+				ft.view.SetCurrentIndex(idx)
+			}
+			clicked = ft.ItemForIndex(idx)
+		} else {
+			ft.view.ClearSelection()
+		}
+		ft.onContextMenu(ft.view.Viewport().MapToGlobal(pos), clicked)
 	})
 
 	ft.view.OverrideKeyPressEvent(func(super func(*qtgui.QKeyEvent), e *qtgui.QKeyEvent) {

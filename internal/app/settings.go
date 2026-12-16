@@ -68,8 +68,100 @@ type settingsDialog struct {
 	datePreview      *qtwidgets.QLabel
 	columnsTable     *qtwidgets.QTableWidget
 	columns          map[string]columnRow
+	actionsTable     *qtwidgets.QTableWidget
+	customActions    []config.CustomAction
+	refreshActions   func(selectRow int)
 	theme            *qtwidgets.QComboBox
 	apply            func() bool
+}
+
+func customActionTargetLabel(target string) string {
+	switch target {
+	case config.CustomActionFiles:
+		return "Files only"
+	case config.CustomActionFolders:
+		return "Folders only"
+	default:
+		return "Files and folders"
+	}
+}
+
+func promptCustomAction(parent qtwidgets.QWidgetLike, title string, initial config.CustomAction) (config.CustomAction, bool) {
+	dlg := qtwidgets.NewQDialog(parent)
+	defer func() {
+		if dlg.Alive() {
+			dlg.DeleteLater()
+		}
+	}()
+	dlg.SetWindowTitle(title)
+	dlg.SetMinimumWidth(460)
+
+	lay := qtwidgets.NewQVBoxLayout(dlg)
+	form := qtwidgets.NewQFormLayout(nil)
+	form.SetFieldGrowthPolicy(qtwidgets.QFormLayoutAllNonFixedFieldsGrow)
+
+	nameEdit := qtwidgets.NewQLineEdit(nil)
+	nameEdit.SetObjectName("customActionName")
+	nameEdit.SetText(initial.Name)
+	nameEdit.SetPlaceholderText("e.g. Open in VS Code")
+	form.AddRowText("Name:", nameEdit)
+
+	cmdEdit := qtwidgets.NewQLineEdit(nil)
+	cmdEdit.SetObjectName("customActionCommand")
+	cmdEdit.SetText(initial.Command)
+	cmdEdit.SetPlaceholderText("e.g. code  or  bash -c 'echo \"$@\"'")
+	form.AddRowText("Command:", cmdEdit)
+
+	cmdHelp := qtwidgets.NewQLabelWithText(
+		"Selected file paths are appended as arguments automatically (e.g. code or myscript.sh).\n"+
+			"Placeholders: %f first path, %F all paths, %u first URL, %U all URLs, %d folder, or $@ in a shell command.",
+		nil,
+	)
+	cmdHelp.SetObjectName("customActionHelp")
+	cmdHelp.SetWordWrap(true)
+	cmdHelp.SetEnabled(false)
+	form.AddRowText("", cmdHelp)
+
+	target := initial.Target
+	if target == "" {
+		target = config.CustomActionAll
+	}
+	targetChoice := newChoice(
+		[]string{"Files and folders", "Files only", "Folders only"},
+		[]string{config.CustomActionAll, config.CustomActionFiles, config.CustomActionFolders},
+		target,
+	)
+	targetChoice.box.SetObjectName("customActionTarget")
+	form.AddRowText("Applies to:", targetChoice.box)
+
+	lay.AddLayout(form)
+
+	buttons := qtwidgets.NewQDialogButtonBoxWithStandardButton(
+		qtwidgets.QDialogButtonBoxOk|qtwidgets.QDialogButtonBoxCancel,
+		dlg,
+	)
+	okBtn := buttons.Button(qtwidgets.QDialogButtonBoxOk)
+	updateOK := func(string) {
+		okBtn.SetEnabled(strings.TrimSpace(nameEdit.Text()) != "" && strings.TrimSpace(cmdEdit.Text()) != "")
+	}
+	updateOK("")
+	nameEdit.OnTextChanged(updateOK)
+	cmdEdit.OnTextChanged(updateOK)
+	buttons.OnAccepted(func() { dlg.Accept() })
+	buttons.OnRejected(dlg.Reject)
+	lay.AddWidget(buttons)
+
+	dlg.Resize(460, dlg.SizeHint().Height)
+	nameEdit.SetFocus()
+
+	if dlg.Exec() != int(qtwidgets.QDialogAccepted) || !nameEdit.Alive() {
+		return config.CustomAction{}, false
+	}
+	return config.CustomAction{
+		Name:    strings.TrimSpace(nameEdit.Text()),
+		Command: strings.TrimSpace(cmdEdit.Text()),
+		Target:  targetChoice.value(),
+	}, true
 }
 
 func (w *MainWindow) newSettingsDialog() *settingsDialog {
@@ -286,6 +378,129 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	cl.AddWidgetFull(colsTable, 1, 0)
 	s.tabs.AddTab(colsPage, "Columns")
 
+	// ---- Actions tab (custom context menu commands)
+	actionsPage := qtwidgets.NewQWidget(nil)
+	al := qtwidgets.NewQVBoxLayout(actionsPage)
+
+	s.customActions = slices.Clone(cfg.CustomActions)
+	actionsTable := qtwidgets.NewQTableWidgetWithRows(0, 3, nil)
+	actionsTable.SetObjectName("settingsActionsTable")
+	actionsTable.SetHorizontalHeaderLabels([]string{"Name", "Applies to", "Command"})
+	actionsTable.VerticalHeader().SetVisible(false)
+	actionsTable.SetSelectionBehavior(qtwidgets.QAbstractItemViewSelectRows)
+	actionsTable.SetSelectionMode(qtwidgets.QAbstractItemViewSingleSelection)
+	actionsTable.SetEditTriggers(qtwidgets.QAbstractItemViewNoEditTriggers)
+	actionsHdr := actionsTable.HorizontalHeader()
+	actionsHdr.SetSectionResizeMode(0, qtwidgets.QHeaderViewResizeToContents)
+	actionsHdr.SetSectionResizeMode(1, qtwidgets.QHeaderViewResizeToContents)
+	actionsHdr.SetSectionResizeMode(2, qtwidgets.QHeaderViewStretch)
+	s.actionsTable = actionsTable
+	al.AddWidgetFull(actionsTable, 1, 0)
+
+	actionsHelp := qtwidgets.NewQLabelWithText(
+		"Selected file paths are passed as arguments automatically, or use placeholders: "+
+			"%f (first path), %F (all paths), %u / %U (URLs), %d (folder), or $@.",
+		nil,
+	)
+	actionsHelp.SetObjectName("settingsActionsHelp")
+	actionsHelp.SetWordWrap(true)
+	actionsHelp.SetEnabled(false)
+	al.AddWidget(actionsHelp)
+
+	actBtnRow := qtwidgets.NewQHBoxLayout(nil)
+	addActBtn := qtwidgets.NewQPushButtonWithText("Add…", nil)
+	addActBtn.SetObjectName("settingsActionAdd")
+	editActBtn := qtwidgets.NewQPushButtonWithText("Edit…", nil)
+	editActBtn.SetObjectName("settingsActionEdit")
+	removeActBtn := qtwidgets.NewQPushButtonWithText("Remove", nil)
+	removeActBtn.SetObjectName("settingsActionRemove")
+	upActBtn := qtwidgets.NewQPushButtonWithText("Move Up", nil)
+	upActBtn.SetObjectName("settingsActionUp")
+	downActBtn := qtwidgets.NewQPushButtonWithText("Move Down", nil)
+	downActBtn.SetObjectName("settingsActionDown")
+	actBtnRow.AddWidget(addActBtn)
+	actBtnRow.AddWidget(editActBtn)
+	actBtnRow.AddWidget(removeActBtn)
+	actBtnRow.AddStretch()
+	actBtnRow.AddWidget(upActBtn)
+	actBtnRow.AddWidget(downActBtn)
+	al.AddLayout(actBtnRow)
+
+	updateActButtons := func() {
+		row := actionsTable.CurrentRow()
+		valid := row >= 0 && row < len(s.customActions)
+		editActBtn.SetEnabled(valid)
+		removeActBtn.SetEnabled(valid)
+		upActBtn.SetEnabled(valid && row > 0)
+		downActBtn.SetEnabled(valid && row < len(s.customActions)-1)
+	}
+
+	s.refreshActions = func(selectRow int) {
+		actionsTable.SetRowCount(0)
+		for _, act := range s.customActions {
+			r := actionsTable.RowCount()
+			actionsTable.InsertRow(r)
+			actionsTable.SetItem(r, 0, qtwidgets.NewQTableWidgetItemWithText(act.Name))
+			actionsTable.SetItem(r, 1, qtwidgets.NewQTableWidgetItemWithText(customActionTargetLabel(act.Target)))
+			actionsTable.SetItem(r, 2, qtwidgets.NewQTableWidgetItemWithText(act.Command))
+		}
+		if selectRow >= 0 && selectRow < len(s.customActions) {
+			actionsTable.SelectRow(selectRow)
+		}
+		updateActButtons()
+	}
+	s.refreshActions(-1)
+
+	actionsTable.OnItemSelectionChanged(updateActButtons)
+	editSelectedAction := func() {
+		row := actionsTable.CurrentRow()
+		if row < 0 || row >= len(s.customActions) {
+			return
+		}
+		if updated, ok := promptCustomAction(dlg, "Edit Action", s.customActions[row]); ok {
+			s.customActions[row] = updated
+			s.refreshActions(row)
+		}
+	}
+	actionsTable.OnCellDoubleClicked(func(int, int) { editSelectedAction() })
+	addActBtn.OnClicked(func(bool) {
+		if created, ok := promptCustomAction(dlg, "Add Action", config.CustomAction{Target: config.CustomActionAll}); ok {
+			s.customActions = append(s.customActions, created)
+			s.refreshActions(len(s.customActions) - 1)
+		}
+	})
+	editActBtn.OnClicked(func(bool) { editSelectedAction() })
+	removeActBtn.OnClicked(func(bool) {
+		row := actionsTable.CurrentRow()
+		if row < 0 || row >= len(s.customActions) {
+			return
+		}
+		s.customActions = slices.Delete(s.customActions, row, row+1)
+		next := row
+		if next >= len(s.customActions) {
+			next = len(s.customActions) - 1
+		}
+		s.refreshActions(next)
+	})
+	upActBtn.OnClicked(func(bool) {
+		row := actionsTable.CurrentRow()
+		if row <= 0 || row >= len(s.customActions) {
+			return
+		}
+		s.customActions[row-1], s.customActions[row] = s.customActions[row], s.customActions[row-1]
+		s.refreshActions(row - 1)
+	})
+	downActBtn.OnClicked(func(bool) {
+		row := actionsTable.CurrentRow()
+		if row < 0 || row >= len(s.customActions)-1 {
+			return
+		}
+		s.customActions[row+1], s.customActions[row] = s.customActions[row], s.customActions[row+1]
+		s.refreshActions(row + 1)
+	})
+
+	s.tabs.AddTab(actionsPage, "Actions")
+
 	// ---- User interface tab
 	uiPage := qtwidgets.NewQWidget(nil)
 	ul := qtwidgets.NewQVBoxLayout(uiPage)
@@ -337,6 +552,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		}
 		w.cfg.View.Columns = cols
 		w.cfg.View.ColumnAlignments = aligns
+		w.cfg.CustomActions = slices.Clone(s.customActions)
 
 		themeChanged := w.cfg.UI.Theme != themeChoice.value()
 		w.cfg.UI.Theme = themeChoice.value()

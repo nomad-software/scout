@@ -190,6 +190,7 @@ func NewWindow(opts Options) *MainWindow {
 
 	w.wireSignals()
 	w.wireShortcuts()
+	ops.InitUndo(win.Ptr())
 
 	w.ready = true
 	w.history = []string{startURL}
@@ -480,6 +481,16 @@ func (w *MainWindow) wireSignals() {
 	w.fileTree.OnPrefsChange(func() {
 		w.scheduleSave()
 	})
+	w.fileTree.OnRename(func(item *kiocore.KFileItem, newName string) {
+		ops.Rename(item.Url(), newName, w.win.Ptr(), func(_ string, errMsg string) {
+			if errMsg != "" {
+				w.showError(errMsg)
+			}
+		})
+	})
+	w.fileTree.OnContextMenu(func(globalPos qtcore.QPoint, clicked *kiocore.KFileItem) {
+		w.showContextMenu(globalPos, clicked)
+	})
 
 	w.splitter.OnSplitterMoved(func(int, int) {
 		w.scheduleSave()
@@ -503,6 +514,12 @@ func (w *MainWindow) wireShortcuts() {
 		sc := qtgui.NewQShortcutWithKeySequence(ks, w.win)
 		sc.OnActivated(fn)
 	}
+	bindTree := func(seq string, fn func()) {
+		ks := qtgui.NewQKeySequenceWithKey(seq)
+		sc := qtgui.NewQShortcutWithKeySequence(ks, w.fileTree.Widget())
+		sc.SetContext(qtcore.WidgetShortcut)
+		sc.OnActivated(fn)
+	}
 	bind("Ctrl+L", func() {
 		w.pathBar.SetEditing(true)
 	})
@@ -511,6 +528,74 @@ func (w *MainWindow) wireShortcuts() {
 	bind("Ctrl+H", func() {
 		w.fileTree.SetShowHidden(!w.fileTree.ShowHidden())
 	})
+
+	// File operation shortcuts scoped to the tree widget so inline rename,
+	// search input, and path edit keep standard text editing shortcuts.
+	bindTree("Ctrl+C", w.CopySelected)
+	bindTree("Ctrl+X", w.CutSelected)
+	bindTree("Ctrl+V", w.Paste)
+	bindTree("Delete", w.TrashSelected)
+	bindTree("F2", func() { w.RenameSelected() })
+	bindTree("Ctrl+Z", func() { w.Undo() })
+	bindTree("Alt+Return", w.ShowProperties)
+}
+
+func (w *MainWindow) showError(msg string) {
+	if msg != "" && w.win.Alive() {
+		w.win.StatusBar().ShowMessageFull(msg, 5000)
+	}
+}
+
+// CopySelected copies the selected items to the system clipboard.
+func (w *MainWindow) CopySelected() {
+	ops.CopyToClipboard(w.fileTree.SelectedURLs(), false)
+}
+
+// CutSelected cuts the selected items onto the system clipboard.
+func (w *MainWindow) CutSelected() {
+	ops.CopyToClipboard(w.fileTree.SelectedURLs(), true)
+}
+
+// Paste pastes clipboard contents into the active target directory.
+func (w *MainWindow) Paste() {
+	w.PasteInto(w.fileTree.TargetDirURL())
+}
+
+// PasteInto pastes clipboard contents into destDirURL.
+func (w *MainWindow) PasteInto(destDirURL string) {
+	ops.Paste(destDirURL, w.win.Ptr(), func(errMsg string) {
+		if errMsg != "" {
+			w.showError(errMsg)
+		}
+	})
+}
+
+// TrashSelected moves the selected items to the desktop trash via DeleteOrTrashJob.
+func (w *MainWindow) TrashSelected() {
+	urls := w.fileTree.SelectedURLs()
+	if len(urls) == 0 {
+		return
+	}
+	ops.Trash(urls, w.win.Ptr(), kiocore.AskUserActionInterfaceDefaultConfirmation, func(errMsg string) {
+		if errMsg != "" {
+			w.showError(errMsg)
+		}
+	})
+}
+
+// RenameSelected opens inline rename on the single selected item.
+func (w *MainWindow) RenameSelected() bool {
+	return w.fileTree.StartRename()
+}
+
+// Undo undoes the most recent recorded KIO file operation via FileUndoManager.
+func (w *MainWindow) Undo() bool {
+	return ops.Undo()
+}
+
+// ShowProperties opens KPropertiesDialog for the selected items (or current directory).
+func (w *MainWindow) ShowProperties() {
+	ops.ShowProperties(w.fileTree.SelectedItems(), w.loadedURL, w.win.Ptr())
 }
 
 func (w *MainWindow) loadLocation(u string) {

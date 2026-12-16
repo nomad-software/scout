@@ -32,11 +32,11 @@ A clean, Nautilus-inspired, keyboard-first file manager for KDE built with Go,
 - [x] Persist window size, splitter width, sort column/order, and column widths in `~/.config/fml/settings.json`
 
 ### Milestone 2 — Core File Operations & Context Menu
-- [ ] Copy / Cut / Paste (`QClipboard` + KIO `PasteJob` / `SetClipboardDataCut`)
-- [ ] Move to Trash (`Del`) and Permanent Delete (`Shift+Del`) via `DeleteOrTrashJob`
-- [ ] Inline Rename (`F2`) and New Folder (`Ctrl+Shift+N`) targeting the selected/expanded directory
-- [ ] Undo (`Ctrl+Z`) via `kiowidgets.FileUndoManager`
-- [ ] Right-click context menu: Open With (`KOpenWithDialog`), `KFileItemActions`, Properties (`KPropertiesDialog`), custom actions (bash command, etc takes the file(s) as an arg. These are setup in settings under a new tab.)
+- [x] Copy / Cut / Paste (`QClipboard` + KIO `PasteJob` / `SetClipboardDataCut`)
+- [x] Move to Trash (`Del`) via `DeleteOrTrashJob`
+- [x] Inline Rename (`F2`) and New Folder (`Ctrl+Shift+N`) targeting the selected/expanded directory
+- [x] Undo (`Ctrl+Z`) via `kiowidgets.FileUndoManager`
+- [x] Right-click context menu: Open With (`KOpenWithDialog`), `KFileItemActions`, Properties (`KPropertiesDialog`), custom actions (bash command, etc takes the file(s) as an arg. These are setup in settings under a new tab.)
 
 ### Milestone 3 — Daily-Driver Ergonomics
 - [ ] Inline filter bar (`Ctrl+F`) with recursive filtering across expanded folders
