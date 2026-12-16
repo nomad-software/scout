@@ -12,9 +12,10 @@ const (
 	DefaultWindowHeight = 720
 	DefaultSidebarWidth = 220
 
-	MinWindowWidth  = 320
-	MinWindowHeight = 240
-	MinSidebarWidth = 120
+	MinWindowWidth       = 320
+	MinWindowHeight      = 240
+	MinSidebarWidth      = 120
+	DefaultTrailingWidth = 35
 )
 
 // Theme values stored in settings.json under ui.theme.
@@ -106,7 +107,7 @@ func Default() Settings {
 				"name":     420,
 				"size":     100,
 				"modified": 180,
-				"trailing": 20,
+				"trailing": DefaultTrailingWidth,
 			},
 			ColumnAlignments: map[string]string{
 				"size":        AlignRight,
@@ -259,6 +260,7 @@ func (s *Settings) normalize() {
 	if s.View.ColumnWidths == nil {
 		s.View.ColumnWidths = def.View.ColumnWidths
 	}
+	s.View.ColumnWidths["trailing"] = DefaultTrailingWidth
 	if s.View.ColumnAlignments == nil {
 		s.View.ColumnAlignments = make(map[string]string, len(def.View.ColumnAlignments))
 	}

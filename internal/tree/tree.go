@@ -25,13 +25,9 @@ type Status struct {
 }
 
 // trailingCol is a virtual empty column appended after all KDirModel columns
-// (like Dolphin) so the Modified column is pulled away from the right edge
-// and its trailing gap width can be resized and persisted.
+// (like Dolphin) so the rightmost data column is pulled away from the right edge
+// by a fixed trailing gap.
 const trailingCol = int(kiowidgets.KDirModelColumnCount)
-
-// defaultTrailingWidth is the initial empty trailing column width in pixels
-// when no width has been saved in settings.json yet.
-const defaultTrailingWidth = 20
 
 // displayProxy sits between KDirSortFilterProxyModel and QTreeView to format
 // the Size column (hiding folder sizes unless enabled), format the Modified
@@ -487,6 +483,20 @@ func (f *tipFilter) EventFilter(_ *qtcore.QObject, ev *qtcore.QEvent) bool {
 	return ev.Type() == qtcore.QEventToolTip
 }
 
+// viewportResizeFilter refits the Name column when the viewport width changes
+// (for example, when the vertical scrollbar appears or disappears).
+type viewportResizeFilter struct {
+	qtcore.QObjectBase
+	onResize func()
+}
+
+func (f *viewportResizeFilter) EventFilter(_ *qtcore.QObject, ev *qtcore.QEvent) bool {
+	if ev.Type() == qtcore.QEventResize {
+		f.onResize()
+	}
+	return false
+}
+
 // FileTree wraps a QTreeView backed by KDirModel -> KDirSortFilterProxyModel ->
 // displayProxy, configured for expandable folders in list view.
 type FileTree struct {
@@ -571,7 +581,7 @@ func New(parent qtwidgets.QWidgetLike, prefs config.ViewSettings) *FileTree {
 		proxyModel:    proxyModel,
 		qtProxy:       qtProxy,
 		display:       disp,
-		trailingWidth: defaultTrailingWidth,
+		trailingWidth: config.DefaultTrailingWidth,
 		lastSortCol:   int(kiowidgets.KDirModelName),
 		lastSortOrder: qtcore.AscendingOrder,
 	}
@@ -846,8 +856,13 @@ func (ft *FileTree) fitPermissionsColumn() {
 	ft.view.SetColumnWidth(col, w)
 }
 
+const (
+	minNameColWidth = 160
+	minDataColWidth = 40
+)
+
 // fitNameColumn sizes the Name column so all visible columns fit inside the
-// viewport while preserving the user's chosen trailing column width.
+// viewport while preserving the fixed trailing column width.
 func (ft *FileTree) fitNameColumn() {
 	nameCol := int(kiowidgets.KDirModelName)
 	if ft.view.IsColumnHidden(nameCol) {
@@ -865,13 +880,44 @@ func (ft *FileTree) fitNameColumn() {
 		otherW += ft.view.ColumnWidth(col)
 	}
 	nameW := avail - otherW - ft.trailingWidth
-	if nameW < 160 {
-		nameW = 160
+	if nameW < minNameColWidth {
+		nameW = minNameColWidth
 	}
 	prev := ft.applyingPrefs
 	ft.applyingPrefs = true
 	ft.view.SetColumnWidth(nameCol, nameW)
 	ft.applyingPrefs = prev
+}
+
+func (ft *FileTree) lastVisibleDataColumn() int {
+	header := ft.view.Header()
+	for v := header.Count() - 1; v >= 0; v-- {
+		logical := header.LogicalIndex(v)
+		if logical >= 0 && logical != trailingCol && !ft.view.IsColumnHidden(logical) {
+			return logical
+		}
+	}
+	return -1
+}
+
+// updateColumnResizeModes makes every visible data column except the rightmost
+// one Interactive so every interior divider cleanly resizes the two adjacent
+// columns, while the rightmost data column and the trailing 35px column stay
+// Fixed on their right edges (resizing the rightmost data column from its left).
+func (ft *FileTree) updateColumnResizeModes() {
+	header := ft.view.Header()
+	lastData := ft.lastVisibleDataColumn()
+	for col := 0; col < int(kiowidgets.KDirModelColumnCount); col++ {
+		if ft.view.IsColumnHidden(col) {
+			continue
+		}
+		if col == lastData {
+			header.SetSectionResizeMode(col, qtwidgets.QHeaderViewFixed)
+		} else {
+			header.SetSectionResizeMode(col, qtwidgets.QHeaderViewInteractive)
+		}
+	}
+	header.SetSectionResizeMode(trailingCol, qtwidgets.QHeaderViewFixed)
 }
 
 func (ft *FileTree) applyPrefs(prefs config.ViewSettings, refitModified bool) {
@@ -887,15 +933,11 @@ func (ft *FileTree) applyPrefs(prefs config.ViewSettings, refitModified bool) {
 	// The Name column must always be shown.
 	visible[int(kiowidgets.KDirModelName)] = true
 
-	if tw, ok := prefs.ColumnWidths["trailing"]; ok && tw >= 0 {
-		ft.trailingWidth = tw
-	} else {
-		ft.trailingWidth = defaultTrailingWidth
-	}
+	ft.trailingWidth = config.DefaultTrailingWidth
 
 	header := ft.view.Header()
 	header.SetMinimumSectionSize(0)
-	header.SetStretchLastSection(true)
+	header.SetStretchLastSection(false)
 	modSaved := false
 	permSaved := false
 	for col := 0; col < int(kiowidgets.KDirModelColumnCount); col++ {
@@ -916,7 +958,7 @@ func (ft *FileTree) applyPrefs(prefs config.ViewSettings, refitModified bool) {
 		}
 	}
 	ft.view.SetColumnHidden(trailingCol, false)
-	header.SetSectionResizeMode(trailingCol, qtwidgets.QHeaderViewInteractive)
+	ft.updateColumnResizeModes()
 	ft.view.SetColumnWidth(trailingCol, ft.trailingWidth)
 
 	if refitModified || !modSaved {
@@ -957,6 +999,9 @@ func (ft *FileTree) wireSignals() {
 		super(e)
 		ft.fitNameColumn()
 	})
+	vpFilter := &viewportResizeFilter{onResize: ft.fitNameColumn}
+	qtcore.NewQObjectWith(vpFilter, ft.view)
+	ft.view.Viewport().InstallEventFilter(vpFilter)
 
 	if sel := ft.view.SelectionModel(); sel != nil {
 		sel.OnSelectionChanged(func(*qtcore.QItemSelection, *qtcore.QItemSelection) {
@@ -987,29 +1032,75 @@ func (ft *FileTree) wireSignals() {
 			ft.onPrefsChange()
 		}
 	})
-	header.OnSectionResized(func(section int, _ int, _ int) {
+	header.OnSectionMoved(func(logicalIndex int, _ int, _ int) {
 		if ft.applyingPrefs {
 			return
 		}
-		if section != trailingCol {
-			if avail := ft.view.Viewport().Width(); avail > 0 {
-				nonTrailing := 0
-				for col := 0; col < int(kiowidgets.KDirModelColumnCount); col++ {
-					if !ft.view.IsColumnHidden(col) {
-						nonTrailing += ft.view.ColumnWidth(col)
-					}
-				}
-				tw := avail - nonTrailing
-				if tw < 0 {
-					tw = 0
-				}
-				ft.trailingWidth = tw
+		ft.applyingPrefs = true
+		lastVis := header.Count() - 1
+		if curVis := header.VisualIndex(trailingCol); curVis != lastVis {
+			header.MoveSection(curVis, lastVis)
+		}
+		ft.updateColumnResizeModes()
+		ft.applyingPrefs = false
+		if logicalIndex != trailingCol && ft.onPrefsChange != nil {
+			ft.onPrefsChange()
+		}
+	})
+	header.OnSectionResized(func(section int, oldSize int, newSize int) {
+		if ft.applyingPrefs {
+			return
+		}
+		if section == trailingCol {
+			if newSize != ft.trailingWidth {
+				ft.applyingPrefs = true
+				ft.view.SetColumnWidth(trailingCol, ft.trailingWidth)
+				ft.applyingPrefs = false
 			}
+			return
+		}
+		nextCol := ft.nextVisibleColumn(section)
+		if nextCol >= 0 {
+			minCur := minDataColWidth
+			if section == int(kiowidgets.KDirModelName) {
+				minCur = minNameColWidth
+			}
+			oldNext := ft.view.ColumnWidth(nextCol)
+			total := oldSize + oldNext
+			clamped := newSize
+			if clamped < minCur {
+				clamped = minCur
+			}
+			if maxCur := total - minDataColWidth; clamped > maxCur {
+				clamped = maxCur
+			}
+			nextW := total - clamped
+
+			ft.applyingPrefs = true
+			if clamped != newSize {
+				ft.view.SetColumnWidth(section, clamped)
+			}
+			ft.view.SetColumnWidth(nextCol, nextW)
+			ft.applyingPrefs = false
+		} else {
+			ft.fitNameColumn()
 		}
 		if ft.onPrefsChange != nil {
 			ft.onPrefsChange()
 		}
 	})
+}
+
+func (ft *FileTree) nextVisibleColumn(section int) int {
+	header := ft.view.Header()
+	start := header.VisualIndex(section)
+	for v := start + 1; v < header.Count(); v++ {
+		logical := header.LogicalIndex(v)
+		if logical >= 0 && logical != trailingCol && !ft.view.IsColumnHidden(logical) {
+			return logical
+		}
+	}
+	return -1
 }
 
 func (ft *FileTree) activateIndex(idx *qtcore.QModelIndex) {

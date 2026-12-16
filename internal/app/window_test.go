@@ -495,7 +495,7 @@ func TestSearchBarAndSettingsDialog(t *testing.T) {
 	})
 }
 
-func TestTrailingColumnWidthPersists(t *testing.T) {
+func TestTrailingColumnFixedAt35(t *testing.T) {
 	root := makeFixtureDir(t)
 	cfgPath := filepath.Join(t.TempDir(), "settings.json")
 
@@ -510,22 +510,99 @@ func TestTrailingColumnWidthPersists(t *testing.T) {
 		qutetest.Wait(40)
 
 		tv := w.Tree().Widget()
-		// Drag Name column narrower by 80px to widen the trailing empty column.
+		hdr := tv.Header()
+		trailingIdx := int(kiowidgets.KDirModelColumnCount)
+
+		if got := w.Tree().TrailingWidth(); got != config.DefaultTrailingWidth {
+			t.Errorf("initial TrailingWidth = %d, want %d", got, config.DefaultTrailingWidth)
+		}
+		if got := tv.ColumnWidth(trailingIdx); got != config.DefaultTrailingWidth {
+			t.Errorf("initial trailing column width = %d, want %d", got, config.DefaultTrailingWidth)
+		}
+		if mode := hdr.SectionResizeMode(trailingIdx); mode != qtwidgets.QHeaderViewFixed {
+			t.Errorf("trailing resize mode = %v, want QHeaderViewFixed", mode)
+		}
+		if hdr.StretchLastSection() {
+			t.Errorf("header StretchLastSection = true, want false")
+		}
+
+		// Resizing Name trades width 1:1 with Size without shifting Modified or trailing.
 		oldName := tv.ColumnWidth(0)
-		oldTrailing := w.Tree().TrailingWidth()
+		oldSize := tv.ColumnWidth(1)
+		oldMod := tv.ColumnWidth(2)
 		tv.SetColumnWidth(0, oldName-80)
 		qutetest.Wait(40)
-
-		wantTrailing := oldTrailing + 80
-		if got := w.Tree().TrailingWidth(); got != wantTrailing {
-			t.Errorf("TrailingWidth after narrowing Name = %d, want %d", got, wantTrailing)
+		if got := tv.ColumnWidth(0); got != oldName-80 {
+			t.Errorf("Name width after narrowing = %d, want %d", got, oldName-80)
 		}
+		if got := tv.ColumnWidth(1); got != oldSize+80 {
+			t.Errorf("Size width after narrowing Name = %d, want %d", got, oldSize+80)
+		}
+		if got := tv.ColumnWidth(2); got != oldMod {
+			t.Errorf("Modified width changed from %d to %d when resizing Name|Size", oldMod, got)
+		}
+		if got := tv.ColumnWidth(trailingIdx); got != config.DefaultTrailingWidth {
+			t.Errorf("trailing column width after narrowing Name = %d, want %d", got, config.DefaultTrailingWidth)
+		}
+
+		// Resizing Size|Modified moves ONLY the Size|Modified divider (trading width
+		// 1:1 between Size and Modified) without moving Name|Size or trailing.
+		curName := tv.ColumnWidth(0)
+		curSize := tv.ColumnWidth(1)
+		curMod := tv.ColumnWidth(2)
+		sizePosBefore := hdr.SectionViewportPosition(1)
+		modPosBefore := hdr.SectionViewportPosition(2)
+		trailingPosBefore := hdr.SectionViewportPosition(trailingIdx)
+		tv.SetColumnWidth(1, curSize-30)
+		qutetest.Wait(40)
+		if got := tv.ColumnWidth(0); got != curName {
+			t.Errorf("Name width shifted from %d to %d when resizing Size|Modified", curName, got)
+		}
+		if got := hdr.SectionViewportPosition(1); got != sizePosBefore {
+			t.Errorf("Name|Size divider moved from %d to %d when dragging Size|Modified", sizePosBefore, got)
+		}
+		if got := hdr.SectionViewportPosition(2); got != modPosBefore-30 {
+			t.Errorf("Size|Modified divider = %d, want %d", got, modPosBefore-30)
+		}
+		if got := hdr.SectionViewportPosition(trailingIdx); got != trailingPosBefore {
+			t.Errorf("trailing divider moved from %d to %d", trailingPosBefore, got)
+		}
+		if got := tv.ColumnWidth(1); got != curSize-30 {
+			t.Errorf("Size width after narrowing = %d, want %d", got, curSize-30)
+		}
+		if got := tv.ColumnWidth(2); got != curMod+30 {
+			t.Errorf("Modified width after narrowing Size = %d, want %d", got, curMod+30)
+		}
+		if got := tv.ColumnWidth(trailingIdx); got != config.DefaultTrailingWidth {
+			t.Errorf("trailing column width after resizing Size|Modified = %d, want %d", got, config.DefaultTrailingWidth)
+		}
+		// Rightmost data column (Modified) is Fixed on its right edge against trailing.
+		if mode := hdr.SectionResizeMode(2); mode != qtwidgets.QHeaderViewFixed {
+			t.Errorf("rightmost data column resize mode = %v, want QHeaderViewFixed", mode)
+		}
+
+		// Attempting to resize the trailing column directly must snap back to 35px.
+		tv.SetColumnWidth(trailingIdx, 120)
+		qutetest.Wait(40)
+		if got := tv.ColumnWidth(trailingIdx); got != config.DefaultTrailingWidth {
+			t.Errorf("trailing column width after direct resize = %d, want %d", got, config.DefaultTrailingWidth)
+		}
+
 		if err := w.SaveSettings(); err != nil {
 			t.Errorf("SaveSettings: %v", err)
 		}
 		w.Delete()
 
-		// Reopen with the saved config and resize the window; trailing width must be preserved.
+		saved, err := config.LoadFrom(cfgPath)
+		if err != nil {
+			t.Errorf("LoadFrom: %v", err)
+			return
+		}
+		if got := saved.View.ColumnWidths["trailing"]; got != config.DefaultTrailingWidth {
+			t.Errorf("saved trailing width = %d, want %d", got, config.DefaultTrailingWidth)
+		}
+
+		// Reopen with the saved config and resize the window; trailing width must stay 35px.
 		w2 := NewWindow(Options{
 			StartURL:   root,
 			ConfigPath: cfgPath,
@@ -534,13 +611,16 @@ func TestTrailingColumnWidthPersists(t *testing.T) {
 		w2.Show()
 		qutetest.Wait(40)
 
-		if got := w2.Tree().TrailingWidth(); got != wantTrailing {
-			t.Errorf("reopened TrailingWidth = %d, want %d", got, wantTrailing)
+		if got := w2.Tree().TrailingWidth(); got != config.DefaultTrailingWidth {
+			t.Errorf("reopened TrailingWidth = %d, want %d", got, config.DefaultTrailingWidth)
 		}
 		w2.QMainWindow().Resize(1200, 720)
 		qutetest.Wait(40)
-		if got := w2.Tree().TrailingWidth(); got != wantTrailing {
-			t.Errorf("TrailingWidth after window resize = %d, want %d", got, wantTrailing)
+		if got := w2.Tree().TrailingWidth(); got != config.DefaultTrailingWidth {
+			t.Errorf("TrailingWidth after window resize = %d, want %d", got, config.DefaultTrailingWidth)
+		}
+		if got := w2.Tree().Widget().ColumnWidth(trailingIdx); got != config.DefaultTrailingWidth {
+			t.Errorf("trailing column width after window resize = %d, want %d", got, config.DefaultTrailingWidth)
 		}
 	})
 }

@@ -95,6 +95,9 @@ func TestNormalizeClampsInvalidValues(t *testing.T) {
 		got.View.ColumnAlignment("permissions") != AlignLeft {
 		t.Errorf("column_alignments = %+v, want defaults", got.View.ColumnAlignments)
 	}
+	if got.View.ColumnWidths["trailing"] != DefaultTrailingWidth {
+		t.Errorf("trailing width = %d, want %d", got.View.ColumnWidths["trailing"], DefaultTrailingWidth)
+	}
 	if got.UI.Theme != def.UI.Theme {
 		t.Errorf("ui.theme = %q, want default %q", got.UI.Theme, def.UI.Theme)
 	}
