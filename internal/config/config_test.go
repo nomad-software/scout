@@ -19,6 +19,9 @@ func TestLoadFromMissingReturnsDefaults(t *testing.T) {
 	if cfg.View.SortColumn != def.View.SortColumn || cfg.View.SortOrder != def.View.SortOrder {
 		t.Errorf("sort = (%q, %q), want (%q, %q)", cfg.View.SortColumn, cfg.View.SortOrder, def.View.SortColumn, def.View.SortOrder)
 	}
+	if cfg.UI != def.UI {
+		t.Errorf("ui = %+v, want %+v", cfg.UI, def.UI)
+	}
 }
 
 func TestSaveAndLoadRoundTrip(t *testing.T) {
@@ -31,7 +34,12 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	want.View.SizeFormat = SizeFormatSI
 	want.View.SortColumn = "modified"
 	want.View.SortOrder = "desc"
+	want.View.Columns = []string{"name", "size", "modified", "permissions"}
 	want.View.ColumnWidths["name"] = 500
+	want.View.ColumnAlignments["size"] = AlignLeft
+	want.View.ColumnAlignments["modified"] = AlignRight
+	want.View.ColumnAlignments["permissions"] = AlignRight
+	want.UI.Theme = ThemeDark
 
 	if err := SaveTo(path, want); err != nil {
 		t.Fatalf("SaveTo: %v", err)
@@ -48,14 +56,21 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 		got.View.SizeFormat != want.View.SizeFormat ||
 		got.View.SortColumn != want.View.SortColumn ||
 		got.View.SortOrder != want.View.SortOrder ||
-		got.View.ColumnWidths["name"] != 500 {
+		got.View.ColumnWidths["name"] != 500 ||
+		len(got.View.Columns) != 4 ||
+		got.View.ColumnAlignment("size") != AlignLeft ||
+		got.View.ColumnAlignment("modified") != AlignRight ||
+		got.View.ColumnAlignment("permissions") != AlignRight {
 		t.Errorf("view = %+v, want %+v", got.View, want.View)
+	}
+	if got.UI != want.UI {
+		t.Errorf("ui = %+v, want %+v", got.UI, want.UI)
 	}
 }
 
 func TestNormalizeClampsInvalidValues(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	if err := os.WriteFile(path, []byte(`{"window":{"width":10,"height":0,"sidebar_width":-5},"view":{"size_format":"bogus","sort_column":"bogus","sort_order":"sideways"}}`), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(`{"window":{"width":10,"height":0,"sidebar_width":-5},"view":{"size_format":"bogus","sort_column":"bogus","sort_order":"sideways","columns":["size","bogus","size"],"column_alignments":{"size":"center","modified":"up","permissions":"nope"}},"ui":{"theme":"neon"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	got, err := LoadFrom(path)
@@ -71,5 +86,16 @@ func TestNormalizeClampsInvalidValues(t *testing.T) {
 	}
 	if got.View.SortColumn != def.View.SortColumn || got.View.SortOrder != def.View.SortOrder {
 		t.Errorf("sort = (%q, %q), want defaults", got.View.SortColumn, got.View.SortOrder)
+	}
+	if len(got.View.Columns) != 2 || got.View.Columns[0] != "name" || got.View.Columns[1] != "size" {
+		t.Errorf("columns = %v, want [name size] (name always included)", got.View.Columns)
+	}
+	if got.View.ColumnAlignment("size") != AlignRight ||
+		got.View.ColumnAlignment("modified") != AlignLeft ||
+		got.View.ColumnAlignment("permissions") != AlignLeft {
+		t.Errorf("column_alignments = %+v, want defaults", got.View.ColumnAlignments)
+	}
+	if got.UI.Theme != def.UI.Theme {
+		t.Errorf("ui.theme = %q, want default %q", got.UI.Theme, def.UI.Theme)
 	}
 }

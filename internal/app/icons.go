@@ -63,6 +63,7 @@ func (e *iconEngine) paint(p *qtgui.QPainter, rect qtcore.QRectF, mode qtgui.QIc
 
 func iconColour(mode qtgui.QIconMode) string {
 	palette := qtgui.QGuiApplicationPalette()
+	defer palette.Delete()
 	switch mode {
 	case qtgui.QIconDisabled:
 		return palette.GroupColor(qtgui.QPaletteDisabled, qtgui.QPaletteWindowText).Name()

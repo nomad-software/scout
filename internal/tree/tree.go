@@ -44,6 +44,63 @@ type displayProxy struct {
 	showFolderSizes bool
 	sizeFormat      string
 	dateFormat      string
+	alignments      map[string]string
+}
+
+func cloneAlignments(src map[string]string) map[string]string {
+	out := make(map[string]string, 3)
+	for _, col := range []string{"size", "modified", "permissions"} {
+		out[col] = config.DefaultColumnAlignment(col)
+		if src != nil {
+			switch src[col] {
+			case config.AlignLeft, config.AlignRight:
+				out[col] = src[col]
+			}
+		}
+	}
+	return out
+}
+
+func alignmentsEqual(a, b map[string]string) bool {
+	for _, col := range []string{"size", "modified", "permissions"} {
+		av := config.DefaultColumnAlignment(col)
+		if a != nil && (a[col] == config.AlignLeft || a[col] == config.AlignRight) {
+			av = a[col]
+		}
+		bv := config.DefaultColumnAlignment(col)
+		if b != nil && (b[col] == config.AlignLeft || b[col] == config.AlignRight) {
+			bv = b[col]
+		}
+		if av != bv {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *displayProxy) alignmentForColumn(col kiowidgets.KDirModelModelColumns) (qtcore.Alignment, bool) {
+	var key string
+	switch col {
+	case kiowidgets.KDirModelSize:
+		key = "size"
+	case kiowidgets.KDirModelModifiedTime:
+		key = "modified"
+	case kiowidgets.KDirModelPermissions:
+		key = "permissions"
+	default:
+		return 0, false
+	}
+	align := config.DefaultColumnAlignment(key)
+	if p.alignments != nil {
+		switch p.alignments[key] {
+		case config.AlignLeft, config.AlignRight:
+			align = p.alignments[key]
+		}
+	}
+	if align == config.AlignRight {
+		return qtcore.AlignRight | qtcore.AlignVCenter, true
+	}
+	return qtcore.AlignLeft | qtcore.AlignVCenter, true
 }
 
 func (p *displayProxy) ColumnCount(parent *qtcore.QModelIndex) int {
@@ -106,6 +163,9 @@ func (p *displayProxy) Flags(index *qtcore.QModelIndex) qtcore.ItemFlags {
 }
 
 func (p *displayProxy) HeaderData(section int, orientation qtcore.Orientations, role int) *qtcore.QVariant {
+	if qtcore.ItemDataRole(role) == qtcore.ToolTipRole {
+		return qtcore.NewQVariant()
+	}
 	if orientation == qtcore.Horizontal {
 		if section == trailingCol {
 			if qtcore.ItemDataRole(role) == qtcore.DisplayRole {
@@ -113,12 +173,18 @@ func (p *displayProxy) HeaderData(section int, orientation qtcore.Orientations, 
 			}
 			return qtcore.NewQVariant()
 		}
-		if kiowidgets.KDirModelModelColumns(section) == kiowidgets.KDirModelModifiedTime {
-			switch qtcore.ItemDataRole(role) {
-			case qtcore.DisplayRole:
+		col := kiowidgets.KDirModelModelColumns(section)
+		if qtcore.ItemDataRole(role) == qtcore.TextAlignmentRole {
+			if align, ok := p.alignmentForColumn(col); ok {
+				return qtcore.NewQVariantOf(int(align))
+			}
+		}
+		if qtcore.ItemDataRole(role) == qtcore.DisplayRole {
+			switch col {
+			case kiowidgets.KDirModelModifiedTime:
 				return qtcore.NewQVariantOf("Modified")
-			case qtcore.TextAlignmentRole:
-				return qtcore.NewQVariantOf(int(qtcore.AlignLeft | qtcore.AlignVCenter))
+			case kiowidgets.KDirModelPermissions:
+				return qtcore.NewQVariantOf("Permissions")
 			}
 		}
 	}
@@ -126,13 +192,23 @@ func (p *displayProxy) HeaderData(section int, orientation qtcore.Orientations, 
 }
 
 func (p *displayProxy) Data(idx *qtcore.QModelIndex, role int) *qtcore.QVariant {
+	if qtcore.ItemDataRole(role) == qtcore.ToolTipRole {
+		return qtcore.NewQVariant()
+	}
 	if idx != nil && idx.IsValid() {
 		if idx.Column() == trailingCol {
 			return qtcore.NewQVariant()
 		}
 		col := kiowidgets.KDirModelModelColumns(idx.Column())
-		if col == kiowidgets.KDirModelModifiedTime && role == int(qtcore.TextAlignmentRole) {
-			return qtcore.NewQVariantOf(int(qtcore.AlignLeft | qtcore.AlignVCenter))
+		if role == int(qtcore.TextAlignmentRole) {
+			if align, ok := p.alignmentForColumn(col); ok {
+				return qtcore.NewQVariantOf(int(align))
+			}
+		}
+		if col == kiowidgets.KDirModelPermissions && role == int(qtcore.FontRole) {
+			f := qtgui.QFontDatabaseGetSystemFont(qtgui.QFontDatabaseFixedFont)
+			defer f.Delete()
+			return f.ToQVariant()
 		}
 		if role == int(qtcore.DisplayRole) {
 			switch col {
@@ -163,6 +239,13 @@ func (p *displayProxy) Data(idx *qtcore.QModelIndex, role int) *qtcore.QVariant 
 							layout = config.DefaultDateFormat
 						}
 						return qtcore.NewQVariantOf(config.FormatTime(t.Local(), layout))
+					}
+					return qtcore.NewQVariant()
+				}
+			case kiowidgets.KDirModelPermissions:
+				if item := p.itemForProxyIndex(idx); item != nil && !item.IsNull() {
+					if perms := item.PermissionsString(); perms != "" {
+						return qtcore.NewQVariantOf(perms)
 					}
 					return qtcore.NewQVariant()
 				}
@@ -202,13 +285,17 @@ const cellHPadding = 5
 
 func isPaddedColumn(col int) bool {
 	c := kiowidgets.KDirModelModelColumns(col)
-	return c == kiowidgets.KDirModelSize || c == kiowidgets.KDirModelModifiedTime
+	return c == kiowidgets.KDirModelSize ||
+		c == kiowidgets.KDirModelModifiedTime ||
+		c == kiowidgets.KDirModelPermissions
 }
 
 // paddedHeaderView adds cellHPadding horizontal padding to the header labels of
-// the Size and Modified columns so column titles align with their padded cells.
+// the Size, Modified, and Permissions columns so column titles align with their
+// padded cells in both Breeze and Fusion styles (including when sorted).
 type paddedHeaderView struct {
 	qtwidgets.QHeaderViewBase
+	display *displayProxy
 }
 
 func (h *paddedHeaderView) PaintSection(painter *qtgui.QPainter, rect qtcore.QRect, logicalIndex int) {
@@ -225,33 +312,70 @@ func (h *paddedHeaderView) PaintSection(painter *qtgui.QPainter, rect qtcore.QRe
 	h.Super().InitStyleOptionForIndex(opt, logicalIndex)
 	opt.SetRect(rect)
 
+	align := opt.TextAlignment()
+	if h.display != nil {
+		if a, ok := h.display.alignmentForColumn(kiowidgets.KDirModelModelColumns(logicalIndex)); ok {
+			align = a
+		}
+	}
+	text := opt.Text()
+
 	style := h.Style()
 	painter.Save()
 	defer painter.Restore()
 
 	// Draw full-width native header background and section border.
+	opt.SetText("")
 	style.DrawControlFull(qtwidgets.QStyleCE_HeaderSection, opt.AsQStyleOption(), painter, h)
 
-	// Draw the native sort indicator arrow if active on this section.
+	// Match hiddenFadeDelegate.paintPaddedText horizontal padding so header
+	// titles line up flush with their cells on both left and right edges.
+	hMargin := style.PixelMetricFull(qtwidgets.QStylePM_FocusFrameHMargin, opt.AsQStyleOption(), h) + 1
+	pad := hMargin + cellHPadding
+	rightPad := pad
+
+	// Draw the native sort indicator arrow cleanly on the right edge so both
+	// Breeze and Fusion keep left- and right-aligned titles vertically centered.
 	if opt.SortIndicator() != qtwidgets.QStyleOptionHeaderNone {
-		arrowRect := style.SubElementRectFull(qtwidgets.QStyleSE_HeaderArrow, opt.AsQStyleOption(), h)
+		mark := style.PixelMetricFull(qtwidgets.QStylePM_HeaderMarkSize, opt.AsQStyleOption(), h)
+		hdrMargin := style.PixelMetricFull(qtwidgets.QStylePM_HeaderMargin, opt.AsQStyleOption(), h)
+		if mark <= 0 {
+			mark = 12
+		}
+		if hdrMargin < 2 {
+			hdrMargin = 4
+		}
+		arrowRect := qtcore.QRect{
+			X:      rect.X + rect.Width - mark - hdrMargin,
+			Y:      rect.Y + (rect.Height-mark)/2,
+			Width:  mark,
+			Height: mark,
+		}
 		opt.SetRect(arrowRect)
 		style.DrawPrimitiveFull(qtwidgets.QStylePE_IndicatorHeaderArrow, opt.AsQStyleOption(), painter, h)
 		opt.SetRect(rect)
+		if arrowSpace := mark + hdrMargin*2 + 2; arrowSpace > rightPad {
+			rightPad = arrowSpace
+		}
 	}
 
-	// Inset the header label horizontally by cellHPadding on both sides.
-	labelRect := style.SubElementRectFull(qtwidgets.QStyleSE_HeaderLabel, opt.AsQStyleOption(), h)
-	labelRect = labelRect.Adjusted(cellHPadding, 0, -cellHPadding, 0)
-	if labelRect.Width > 0 {
-		fm := opt.FontMetrics()
-		defer fm.Delete()
-		if text := opt.Text(); text != "" {
-			opt.SetText(fm.ElidedText(text, qtcore.ElideRight, labelRect.Width))
-		}
-		opt.SetRect(labelRect)
-		style.DrawControlFull(qtwidgets.QStyleCE_HeaderLabel, opt.AsQStyleOption(), painter, h)
+	if text == "" {
+		return
 	}
+
+	textRect := rect.Adjusted(pad, 0, -rightPad, 0)
+	if textRect.Width <= 0 {
+		return
+	}
+
+	fm := opt.FontMetrics()
+	defer fm.Delete()
+	elided := fm.ElidedText(text, qtcore.ElideRight, textRect.Width)
+
+	pal := opt.Palette()
+	defer pal.Delete()
+	enabled := opt.State()&qtwidgets.QStyleState_Enabled != 0
+	style.DrawItemTextFull(painter, textRect, int(align), pal, enabled, elided, qtgui.QPaletteButtonText)
 }
 
 func (h *paddedHeaderView) SectionSizeFromContents(logicalIndex int) qtcore.QSize {
@@ -326,14 +450,21 @@ func (d *hiddenFadeDelegate) paintPaddedText(painter *qtgui.QPainter, option *qt
 		align = qtcore.AlignLeft | qtcore.AlignVCenter
 	}
 
-	fm := option.FontMetrics()
+	var font *qtgui.QFont
+	var fm *qtgui.QFontMetrics
+	if kiowidgets.KDirModelModelColumns(index.Column()) == kiowidgets.KDirModelPermissions {
+		font = qtgui.QFontDatabaseGetSystemFont(qtgui.QFontDatabaseFixedFont)
+		fm = qtgui.NewQFontMetricsWithFont(font)
+	} else {
+		font = option.Font()
+		fm = option.FontMetrics()
+	}
+	defer font.Delete()
 	defer fm.Delete()
 	elided := fm.ElidedText(text, option.TextElideMode(), textRect.Width)
 
 	pal := option.Palette()
 	defer pal.Delete()
-	font := option.Font()
-	defer font.Delete()
 
 	textRole := qtgui.QPaletteText
 	if option.State()&qtwidgets.QStyleState_Selected != 0 {
@@ -345,6 +476,15 @@ func (d *hiddenFadeDelegate) paintPaddedText(painter *qtgui.QPainter, option *qt
 	painter.SetFont(font)
 	style.DrawItemTextFull(painter, textRect, int(align), pal, enabled, elided, textRole)
 	painter.Restore()
+}
+
+// tipFilter suppresses Qt tooltips on the file tree and its header.
+type tipFilter struct {
+	qtcore.QObjectBase
+}
+
+func (f *tipFilter) EventFilter(_ *qtcore.QObject, ev *qtcore.QEvent) bool {
+	return ev.Type() == qtcore.QEventToolTip
 }
 
 // FileTree wraps a QTreeView backed by KDirModel -> KDirSortFilterProxyModel ->
@@ -399,11 +539,12 @@ func New(parent qtwidgets.QWidgetLike, prefs config.ViewSettings) *FileTree {
 		showFolderSizes: prefs.ShowFolderSizes,
 		sizeFormat:      prefs.SizeFormat,
 		dateFormat:      prefs.DateFormat,
+		alignments:      cloneAlignments(prefs.ColumnAlignments),
 	}
 	qtcore.NewQIdentityProxyModelWith(disp, view)
 	disp.SetSourceModel(qtProxy)
 
-	hdr := &paddedHeaderView{}
+	hdr := &paddedHeaderView{display: disp}
 	qtwidgets.NewQHeaderViewWith(hdr, qtcore.Horizontal, view)
 	hdr.SetDefaultAlignment(qtcore.AlignLeft | qtcore.AlignVCenter)
 	hdr.SetSectionsMovable(true)
@@ -416,6 +557,13 @@ func New(parent qtwidgets.QWidgetLike, prefs config.ViewSettings) *FileTree {
 	delegate := &hiddenFadeDelegate{display: disp}
 	qtwidgets.NewQStyledItemDelegateWith(delegate, view)
 	view.SetItemDelegate(delegate)
+
+	noTips := &tipFilter{}
+	qtcore.NewQObjectWith(noTips, view)
+	view.InstallEventFilter(noTips)
+	view.Viewport().InstallEventFilter(noTips)
+	hdr.InstallEventFilter(noTips)
+	hdr.Viewport().InstallEventFilter(noTips)
 
 	ft := &FileTree{
 		view:          view,
@@ -509,21 +657,30 @@ func (ft *FileTree) SetFilter(pattern string) {
 }
 
 // ApplyViewPrefs updates hidden files, folder sizes, size format, date format,
-// folders-first, columns, and sort settings live.
+// folders-first, columns, column alignments, and sort settings live.
 func (ft *FileTree) ApplyViewPrefs(prefs config.ViewSettings) {
 	hiddenChanged := ft.dirModel.DirLister().ShowHiddenFiles() != prefs.ShowHidden
 	dateFormatChanged := ft.display.dateFormat != prefs.DateFormat
 	sizeFormatChanged := ft.display.sizeFormat != prefs.SizeFormat
-	displayChanged := ft.display.showFolderSizes != prefs.ShowFolderSizes || dateFormatChanged || sizeFormatChanged
+	alignmentsChanged := !alignmentsEqual(ft.display.alignments, prefs.ColumnAlignments)
+	displayChanged := ft.display.showFolderSizes != prefs.ShowFolderSizes || dateFormatChanged || sizeFormatChanged || alignmentsChanged
 	ft.display.showFolderSizes = prefs.ShowFolderSizes
 	ft.display.sizeFormat = prefs.SizeFormat
 	ft.display.dateFormat = prefs.DateFormat
+	ft.display.alignments = cloneAlignments(prefs.ColumnAlignments)
 	ft.proxyModel.SetSortFoldersFirst(prefs.FoldersFirst)
 	ft.applyPrefs(prefs, dateFormatChanged)
 	if hiddenChanged {
 		ft.Reload()
 	} else if displayChanged {
 		ft.view.Viewport().Update()
+	}
+	if alignmentsChanged {
+		ft.display.EmitHeaderDataChanged(qtcore.Horizontal, 0, trailingCol)
+		hdr := ft.view.Header()
+		hdr.HeaderDataChanged(qtcore.Horizontal, 0, trailingCol)
+		hdr.Viewport().Update()
+		hdr.AsQWidget().Update()
 	}
 }
 
@@ -567,14 +724,21 @@ func (ft *FileTree) CapturePrefs(prefs *config.ViewSettings) {
 	if prefs.ColumnWidths == nil {
 		prefs.ColumnWidths = make(map[string]int)
 	}
+	visibleCols := make([]string, 0, int(kiowidgets.KDirModelColumnCount))
 	for col := 0; col < int(kiowidgets.KDirModelColumnCount); col++ {
 		if !ft.view.IsColumnHidden(col) {
+			key := bridge.ColumnKey(col)
+			visibleCols = append(visibleCols, key)
 			if w := ft.view.ColumnWidth(col); w > 0 {
-				prefs.ColumnWidths[bridge.ColumnKey(col)] = w
+				prefs.ColumnWidths[key] = w
 			}
 		}
 	}
+	if len(visibleCols) > 0 {
+		prefs.Columns = visibleCols
+	}
 	prefs.ColumnWidths["trailing"] = ft.trailingWidth
+	prefs.ColumnAlignments = cloneAlignments(ft.display.alignments)
 }
 
 // ItemForIndex resolves any view QModelIndex (including items inside expanded subfolders)
@@ -656,6 +820,32 @@ func (ft *FileTree) fitModifiedColumn() {
 	ft.view.SetColumnWidth(col, w)
 }
 
+// fitPermissionsColumn sizes the Permissions column snugly to "drwxrwxrwx"
+// in the default monospaced font and the "Permissions" header label.
+func (ft *FileTree) fitPermissionsColumn() {
+	col := int(kiowidgets.KDirModelPermissions)
+	if ft.view.IsColumnHidden(col) {
+		return
+	}
+	mono := qtgui.QFontDatabaseGetSystemFont(qtgui.QFontDatabaseFixedFont)
+	defer mono.Delete()
+	fm := qtgui.NewQFontMetricsWithFont(mono)
+	defer fm.Delete()
+	permW := fm.HorizontalAdvance("drwxrwxrwx")
+
+	hdr := ft.view.Header()
+	hdrFM := hdr.FontMetrics()
+	defer hdrFM.Delete()
+	hdrW := hdrFM.HorizontalAdvance("Permissions") + 28
+
+	margin := (ft.view.Style().PixelMetric(qtwidgets.QStylePM_FocusFrameHMargin)+1+cellHPadding)*2 + 4
+	w := permW + margin
+	if minW := hdrW + margin; w < minW {
+		w = minW
+	}
+	ft.view.SetColumnWidth(col, w)
+}
+
 // fitNameColumn sizes the Name column so all visible columns fit inside the
 // viewport while preserving the user's chosen trailing column width.
 func (ft *FileTree) fitNameColumn() {
@@ -690,15 +880,12 @@ func (ft *FileTree) applyPrefs(prefs config.ViewSettings, refitModified bool) {
 
 	ft.dirModel.DirLister().SetShowHiddenFiles(prefs.ShowHidden)
 
-	visible := make(map[int]bool, len(prefs.Columns))
+	visible := make(map[int]bool, len(prefs.Columns)+1)
 	for _, k := range prefs.Columns {
 		visible[bridge.ColumnIndex(k)] = true
 	}
-	if len(visible) == 0 {
-		visible[int(kiowidgets.KDirModelName)] = true
-		visible[int(kiowidgets.KDirModelSize)] = true
-		visible[int(kiowidgets.KDirModelModifiedTime)] = true
-	}
+	// The Name column must always be shown.
+	visible[int(kiowidgets.KDirModelName)] = true
 
 	if tw, ok := prefs.ColumnWidths["trailing"]; ok && tw >= 0 {
 		ft.trailingWidth = tw
@@ -710,6 +897,7 @@ func (ft *FileTree) applyPrefs(prefs config.ViewSettings, refitModified bool) {
 	header.SetMinimumSectionSize(0)
 	header.SetStretchLastSection(true)
 	modSaved := false
+	permSaved := false
 	for col := 0; col < int(kiowidgets.KDirModelColumnCount); col++ {
 		hide := !visible[col]
 		ft.view.SetColumnHidden(col, hide)
@@ -718,8 +906,11 @@ func (ft *FileTree) applyPrefs(prefs config.ViewSettings, refitModified bool) {
 			key := bridge.ColumnKey(col)
 			if w, ok := prefs.ColumnWidths[key]; ok && w > 24 {
 				ft.view.SetColumnWidth(col, w)
-				if col == int(kiowidgets.KDirModelModifiedTime) {
+				switch kiowidgets.KDirModelModelColumns(col) {
+				case kiowidgets.KDirModelModifiedTime:
 					modSaved = true
+				case kiowidgets.KDirModelPermissions:
+					permSaved = true
 				}
 			}
 		}
@@ -730,6 +921,9 @@ func (ft *FileTree) applyPrefs(prefs config.ViewSettings, refitModified bool) {
 
 	if refitModified || !modSaved {
 		ft.fitModifiedColumn()
+	}
+	if !permSaved {
+		ft.fitPermissionsColumn()
 	}
 	ft.fitNameColumn()
 

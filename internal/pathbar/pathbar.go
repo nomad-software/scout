@@ -116,6 +116,20 @@ type PathBar struct {
 // so breadcrumb segments and the Edit button have comfortable top/bottom room.
 const extraBarHeight = 4
 
+// paletteFilter tracks application palette and style changes so PathBar keeps
+// its breadcrumb background aligned with the active theme.
+type paletteFilter struct {
+	qtcore.QObjectBase
+	onChange func()
+}
+
+func (f *paletteFilter) EventFilter(_ *qtcore.QObject, ev *qtcore.QEvent) bool {
+	if ev.Type() == qtcore.QEventApplicationPaletteChange || ev.Type() == qtcore.QEventStyleChange {
+		f.onChange()
+	}
+	return false
+}
+
 // New constructs a PathBar parented to parent using a real native QLineEdit.
 func New(parent qtwidgets.QWidgetLike, editIcon *qtgui.QIcon) *PathBar {
 	pb := &PathBar{}
@@ -186,6 +200,10 @@ func New(parent qtwidgets.QWidgetLike, editIcon *qtgui.QIcon) *PathBar {
 	pb.innerH = innerH
 
 	pb.applyBreadcrumbMode()
+
+	pf := &paletteFilter{onChange: pb.RefreshPalette}
+	qtcore.NewQObjectWith(pf, edit)
+	edit.InstallEventFilter(pf)
 
 	editBtn.OnClicked(func(checked bool) {
 		pb.SetEditing(checked)
@@ -276,6 +294,24 @@ func (pb *PathBar) SetEditing(editing bool) {
 	}
 }
 
+// RefreshPalette re-applies the breadcrumb background tint from the active
+// application palette so PathBar tracks runtime theme and system palette changes.
+func (pb *PathBar) RefreshPalette() {
+	if pb.editing || !pb.edit.Alive() {
+		return
+	}
+	pb.applyBreadcrumbPalette()
+}
+
+func (pb *PathBar) applyBreadcrumbPalette() {
+	// Match KUrlNavigator's non-dark native breadcrumb fill (AlternateBase)
+	// while letting the native QLineEdit draw its standard rounded border.
+	pal := qtgui.QGuiApplicationPalette()
+	defer pal.Delete()
+	pal.SetColor(qtgui.QPaletteBase, pal.Color(qtgui.QPaletteAlternateBase))
+	pb.edit.SetPalette(pal)
+}
+
 func (pb *PathBar) applyBreadcrumbMode() {
 	pb.edit.SetText("")
 	pb.edit.SetFocusPolicy(qtcore.NoFocus)
@@ -283,12 +319,7 @@ func (pb *PathBar) applyBreadcrumbMode() {
 	arrowCursor := qtgui.NewQCursorWithCursorShape(qtcore.ArrowCursor)
 	defer arrowCursor.Delete()
 	pb.edit.SetCursor(arrowCursor)
-	// Match KUrlNavigator's non-dark native breadcrumb fill (AlternateBase)
-	// while letting the native QLineEdit draw its standard rounded border.
-	pal := qtgui.QGuiApplicationPalette()
-	defer pal.Delete()
-	pal.SetColor(qtgui.QPaletteBase, pal.Color(qtgui.QPaletteAlternateBase))
-	pb.edit.SetPalette(pal)
+	pb.applyBreadcrumbPalette()
 	pb.scroll.SetVisible(true)
 	pb.lay.SetStretch(0, 1)
 	pb.lay.SetStretch(1, 0)

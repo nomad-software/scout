@@ -1,0 +1,245 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/nomad-software/fml/internal/config"
+	"github.com/nomad-software/qute"
+	"github.com/nomad-software/qute/qtgui"
+	"github.com/nomad-software/qute/qutetest"
+	"github.com/nomad-software/qute/qtwidgets"
+)
+
+func appWindowColour() string {
+	pal := qtgui.QGuiApplicationPalette()
+	defer pal.Delete()
+	return pal.GroupColor(qtgui.QPaletteActive, qtgui.QPaletteWindow).Name()
+}
+
+func styleBaseName(style *qtwidgets.QStyle) string {
+	if style.Inherits("QProxyStyle") {
+		return qtwidgets.QProxyStyleCast(style).BaseStyle().Name()
+	}
+	return style.Name()
+}
+
+func absInt(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
+func checkBoxEdgeContrast() int {
+	box := qtwidgets.NewQCheckBoxWithText("Ticked", nil)
+	defer box.Delete()
+	box.AdjustSize()
+	pixmap := box.Grab()
+	defer pixmap.Delete()
+	img := pixmap.ToImage()
+	defer img.Delete()
+
+	pal := qtgui.QGuiApplicationPalette()
+	base := pal.GroupColor(qtgui.QPaletteActive, qtgui.QPaletteBase).Lightness()
+	pal.Delete()
+
+	width := box.Style().PixelMetricFull(qtwidgets.QStylePM_IndicatorWidth, nil, box.AsQWidget())
+	most := 0
+	for y := range img.Height() {
+		for x := range width {
+			most = max(most, absInt(img.PixelColor(x, y).Lightness()-base))
+		}
+	}
+	return most
+}
+
+func TestCheckBoxEdgesInLightAndDarkThemes(t *testing.T) {
+	qutetest.Run(t, func() {
+		defer applyTheme(config.ThemeSystem)
+		for _, theme := range []string{config.ThemeLight, config.ThemeDark} {
+			applyTheme(theme)
+			if got := checkBoxEdgeContrast(); got < 80 {
+				t.Errorf("%s theme: checkbox outline contrast = %d/255, want >= 80", theme, got)
+			}
+		}
+	})
+}
+
+func TestThemesAreWhole(t *testing.T) {
+	roles := []qtgui.QPaletteColorRole{
+		qtgui.QPaletteWindow, qtgui.QPaletteWindowText, qtgui.QPaletteBase, qtgui.QPaletteAlternateBase,
+		qtgui.QPaletteText, qtgui.QPalettePlaceholderText, qtgui.QPaletteButton, qtgui.QPaletteButtonText,
+		qtgui.QPaletteBrightText, qtgui.QPaletteToolTipBase, qtgui.QPaletteToolTipText, qtgui.QPaletteHighlight,
+		qtgui.QPaletteHighlightedText, qtgui.QPaletteLink, qtgui.QPaletteLinkVisited,
+		qtgui.QPaletteLight, qtgui.QPaletteMidlight, qtgui.QPaletteMid, qtgui.QPaletteDark, qtgui.QPaletteShadow,
+	}
+
+	for name, cs := range map[string]paletteColours{"light": lightColours, "dark": darkColours} {
+		for _, role := range roles {
+			if _, ok := cs.roles[role]; !ok {
+				t.Errorf("%s palette missing role %d", name, role)
+			}
+		}
+		for _, pair := range [][2]qtgui.QPaletteColorRole{
+			{qtgui.QPaletteWindow, qtgui.QPaletteWindowText},
+			{qtgui.QPaletteBase, qtgui.QPaletteText},
+			{qtgui.QPaletteButton, qtgui.QPaletteButtonText},
+		} {
+			back := parseHexColour(cs.roles[pair[0]]).Lightness()
+			text := parseHexColour(cs.roles[pair[1]]).Lightness()
+			if light := back > 128; light != (name == "light") {
+				t.Errorf("%s: background %s has lightness %d", name, cs.roles[pair[0]], back)
+			}
+			if d := absInt(back - text); d < 128 {
+				t.Errorf("%s: text %s does not contrast with background %s (diff=%d)", name, cs.roles[pair[1]], cs.roles[pair[0]], d)
+			}
+		}
+	}
+}
+
+func TestThemeSwitchingAndSettingsTab(t *testing.T) {
+	root := makeFixtureDir(t)
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+	shotDir := os.Getenv("FML_THEME_SHOT_DIR")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+		defer applyTheme(config.ThemeSystem)
+
+		systemWindow := appWindowColour()
+		rememberSystemStyle()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		w.Show()
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 3 }, 5*time.Second) {
+			t.Errorf("expected 3 rows, got %d", w.Tree().RowCount())
+			w.Delete()
+			return
+		}
+
+		// Verify tab order (General, Columns, User interface) and default theme.
+		s := w.newSettingsDialog()
+		if s.tabs.Count() != 3 || s.tabs.TabText(1) != "Columns" || s.tabs.TabText(2) != "User interface" {
+			t.Errorf("tabs = %d (%q, %q, %q), want 3 (General, Columns, User interface)",
+				s.tabs.Count(), s.tabs.TabText(0), s.tabs.TabText(1), s.tabs.TabText(2))
+		}
+		if !s.tabs.Widget(2).IsAncestorOf(s.theme.AsQWidget()) {
+			t.Errorf("theme combo box is not inside the User interface tab")
+		}
+		if s.theme.Count() != len(themes) || s.theme.CurrentText() != "Follow the system" {
+			t.Errorf("theme = %q (count=%d), want %q (count=%d)", s.theme.CurrentText(), s.theme.Count(), "Follow the system", len(themes))
+		}
+
+		// Switch to Dark theme via Settings dialog and verify immediate effect + persistence.
+		s.theme.SetCurrentIndex(themeIndex(config.ThemeDark))
+		if !s.apply() {
+			t.Errorf("apply() failed for Dark theme")
+		}
+		qutetest.Wait(40)
+
+		if got := styleBaseName(qtwidgets.QApplicationStyle()); got != "fusion" {
+			t.Errorf("dark style = %q, want fusion", got)
+		}
+		if got := appWindowColour(); got != darkColours.roles[qtgui.QPaletteWindow] {
+			t.Errorf("dark window colour = %s, want %s", got, darkColours.roles[qtgui.QPaletteWindow])
+		}
+		// Verify PathBar updated its breadcrumb background to Dark AlternateBase.
+		pbPal := w.pathBar.Widget().Palette()
+		gotPB := pbPal.Color(qtgui.QPaletteBase).Name()
+		pbPal.Delete()
+		if gotPB != darkColours.roles[qtgui.QPaletteAlternateBase] {
+			t.Errorf("dark pathBar Base = %s, want AlternateBase %s", gotPB, darkColours.roles[qtgui.QPaletteAlternateBase])
+		}
+		if saved, err := config.LoadFrom(cfgPath); err != nil || saved.UI.Theme != config.ThemeDark {
+			t.Errorf("saved theme = %q (err=%v), want %q", saved.UI.Theme, err, config.ThemeDark)
+		}
+
+		if shotDir != "" {
+			_ = qute.SaveScreenshot(w.QMainWindow(), filepath.Join(shotDir, "window_dark.png"))
+			s.tabs.SetCurrentIndex(2)
+			s.dlg.Show()
+			qutetest.Wait(40)
+			_ = qute.SaveScreenshot(s.dlg, filepath.Join(shotDir, "settings_ui_dark.png"))
+			s.tabs.SetCurrentIndex(1)
+			qutetest.Wait(40)
+			_ = qute.SaveScreenshot(s.dlg, filepath.Join(shotDir, "settings_cols_dark.png"))
+		}
+
+		// Switch to Light theme via Settings dialog.
+		s.theme.SetCurrentIndex(themeIndex(config.ThemeLight))
+		if !s.apply() {
+			t.Errorf("apply() failed for Light theme")
+		}
+		qutetest.Wait(40)
+
+		if got := appWindowColour(); got != lightColours.roles[qtgui.QPaletteWindow] {
+			t.Errorf("light window colour = %s, want %s", got, lightColours.roles[qtgui.QPaletteWindow])
+		}
+		pbPal = w.pathBar.Widget().Palette()
+		gotPB = pbPal.Color(qtgui.QPaletteBase).Name()
+		pbPal.Delete()
+		if gotPB != lightColours.roles[qtgui.QPaletteAlternateBase] {
+			t.Errorf("light pathBar Base = %s, want AlternateBase %s", gotPB, lightColours.roles[qtgui.QPaletteAlternateBase])
+		}
+
+		if shotDir != "" {
+			_ = qute.SaveScreenshot(w.QMainWindow(), filepath.Join(shotDir, "window_light.png"))
+			s.tabs.SetCurrentIndex(2)
+			qutetest.Wait(40)
+			_ = qute.SaveScreenshot(s.dlg, filepath.Join(shotDir, "settings_ui_light.png"))
+			s.tabs.SetCurrentIndex(1)
+			qutetest.Wait(40)
+			_ = qute.SaveScreenshot(s.dlg, filepath.Join(shotDir, "settings_cols_light.png"))
+		}
+
+		// Switch back to Follow the system and verify original style/colour restored.
+		s.theme.SetCurrentIndex(themeIndex(config.ThemeSystem))
+		if !s.apply() {
+			t.Errorf("apply() failed for System theme")
+		}
+		qutetest.Wait(40)
+
+		if got := qtwidgets.QApplicationStyle().Name(); got != systemStyle {
+			t.Errorf("system style = %q, want %q", got, systemStyle)
+		}
+		if got := appWindowColour(); got != systemWindow {
+			t.Errorf("system window colour = %s, want %s", got, systemWindow)
+		}
+
+		if shotDir != "" {
+			_ = qute.SaveScreenshot(w.QMainWindow(), filepath.Join(shotDir, "window_system.png"))
+		}
+
+		// Save Dark theme again and verify a fresh MainWindow starts in Dark theme.
+		s.theme.SetCurrentIndex(themeIndex(config.ThemeDark))
+		if !s.apply() {
+			t.Errorf("apply() failed for Dark persistence check")
+		}
+		s.dlg.Delete()
+		w.Delete()
+
+		applyTheme(config.ThemeSystem)
+		w2 := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w2.Delete()
+		w2.Show()
+		qutetest.Wait(40)
+
+		if got := appWindowColour(); got != darkColours.roles[qtgui.QPaletteWindow] {
+			t.Errorf("reopened dark window colour = %s, want %s", got, darkColours.roles[qtgui.QPaletteWindow])
+		}
+		s2 := w2.newSettingsDialog()
+		defer s2.dlg.Delete()
+		if s2.theme.CurrentText() != "Dark" {
+			t.Errorf("reopened settings dialog theme = %q, want %q", s2.theme.CurrentText(), "Dark")
+		}
+	})
+}

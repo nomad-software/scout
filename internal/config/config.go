@@ -17,10 +17,30 @@ const (
 	MinSidebarWidth = 120
 )
 
+// Theme values stored in settings.json under ui.theme.
+// An empty string follows the desktop system theme.
+const (
+	ThemeSystem = ""
+	ThemeLight  = "light"
+	ThemeDark   = "dark"
+)
+
+// Column alignment values stored in settings.json under view.column_alignments.
+const (
+	AlignLeft  = "left"
+	AlignRight = "right"
+)
+
 // Settings holds persistent user preferences stored in ~/.config/fml/settings.json.
 type Settings struct {
 	Window WindowSettings `json:"window"`
 	View   ViewSettings   `json:"view"`
+	UI     UISettings     `json:"ui"`
+}
+
+// UISettings stores user interface preferences.
+type UISettings struct {
+	Theme string `json:"theme,omitempty"`
 }
 
 // WindowSettings stores main window geometry and layout sizes.
@@ -40,9 +60,29 @@ type ViewSettings struct {
 	DateFormat      string         `json:"date_format"`
 	SortColumn      string         `json:"sort_column"`
 	SortOrder       string         `json:"sort_order"`
-	FoldersFirst    bool           `json:"folders_first"`
-	Columns         []string       `json:"columns"`
-	ColumnWidths    map[string]int `json:"column_widths"`
+	FoldersFirst     bool              `json:"folders_first"`
+	Columns          []string          `json:"columns"`
+	ColumnWidths     map[string]int    `json:"column_widths"`
+	ColumnAlignments map[string]string `json:"column_alignments,omitempty"`
+}
+
+// DefaultColumnAlignment returns the default horizontal alignment for a column key.
+func DefaultColumnAlignment(col string) string {
+	if col == "size" {
+		return AlignRight
+	}
+	return AlignLeft
+}
+
+// ColumnAlignment returns the normalized alignment (AlignLeft or AlignRight) for col.
+func (v ViewSettings) ColumnAlignment(col string) string {
+	if v.ColumnAlignments != nil {
+		switch v.ColumnAlignments[col] {
+		case AlignLeft, AlignRight:
+			return v.ColumnAlignments[col]
+		}
+	}
+	return DefaultColumnAlignment(col)
 }
 
 // Default returns a Settings struct populated with sane initial values.
@@ -68,6 +108,14 @@ func Default() Settings {
 				"modified": 180,
 				"trailing": 20,
 			},
+			ColumnAlignments: map[string]string{
+				"size":        AlignRight,
+				"modified":    AlignLeft,
+				"permissions": AlignLeft,
+			},
+		},
+		UI: UISettings{
+			Theme: ThemeSystem,
 		},
 	}
 }
@@ -187,8 +235,43 @@ func (s *Settings) normalize() {
 	}
 	if len(s.View.Columns) == 0 {
 		s.View.Columns = def.View.Columns
+	} else {
+		seen := make(map[string]bool, len(s.View.Columns)+1)
+		cleaned := make([]string, 0, len(s.View.Columns)+1)
+		hasName := false
+		for _, c := range s.View.Columns {
+			switch c {
+			case "name", "size", "modified", "permissions", "type", "owner", "group":
+				if !seen[c] {
+					seen[c] = true
+					cleaned = append(cleaned, c)
+					if c == "name" {
+						hasName = true
+					}
+				}
+			}
+		}
+		if !hasName {
+			cleaned = append([]string{"name"}, cleaned...)
+		}
+		s.View.Columns = cleaned
 	}
 	if s.View.ColumnWidths == nil {
 		s.View.ColumnWidths = def.View.ColumnWidths
+	}
+	if s.View.ColumnAlignments == nil {
+		s.View.ColumnAlignments = make(map[string]string, len(def.View.ColumnAlignments))
+	}
+	for _, col := range []string{"size", "modified", "permissions"} {
+		switch s.View.ColumnAlignments[col] {
+		case AlignLeft, AlignRight:
+		default:
+			s.View.ColumnAlignments[col] = DefaultColumnAlignment(col)
+		}
+	}
+	switch s.UI.Theme {
+	case ThemeSystem, ThemeLight, ThemeDark:
+	default:
+		s.UI.Theme = def.UI.Theme
 	}
 }

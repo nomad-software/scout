@@ -72,6 +72,11 @@ func NewWindow(opts Options) *MainWindow {
 		}
 	}
 
+	rememberSystemStyle()
+	if cfg.UI.Theme != config.ThemeSystem {
+		applyTheme(cfg.UI.Theme)
+	}
+
 	startURL := bridge.NormalizeLocationURL(opts.StartURL)
 	if startURL == "" || bridge.IsExcludedScheme(startURL) {
 		home, err := os.UserHomeDir()
@@ -130,7 +135,12 @@ func NewWindow(opts Options) *MainWindow {
 	w.placesView = kiofilewidgets.NewKFilePlacesView(w.splitter.Ptr())
 	w.placesView.SetModel(w.placesMod.Ptr())
 	w.placesView.SetAutoResizeItemsEnabled(false)
-	qtwidgets.QAbstractItemViewFromPtr(w.placesView.Ptr(), qtcore.Borrowed).SetIconSize(qtcore.QSize{Width: 22, Height: 22})
+	placesItemView := qtwidgets.QAbstractItemViewFromPtr(w.placesView.Ptr(), qtcore.Borrowed)
+	placesItemView.SetIconSize(qtcore.QSize{Width: 22, Height: 22})
+	noPlacesTips := &tipFilter{}
+	qtcore.NewQObjectWith(noPlacesTips, placesItemView)
+	placesItemView.InstallEventFilter(noPlacesTips)
+	placesItemView.Viewport().InstallEventFilter(noPlacesTips)
 	placesWidget := bridge.Widget(w.placesView.Ptr())
 	placesWidget.SetObjectName("placesView")
 	placesWidget.SetMinimumWidth(config.MinSidebarWidth)
@@ -573,6 +583,16 @@ func (w *MainWindow) updateFreeSpaceLabel() {
 		return
 	}
 	w.statusRight.SetText(config.FormatSize(w.freeSpaceAvail, w.cfg.View.SizeFormat) + " free")
+}
+
+func (w *MainWindow) applyTheme() {
+	applyTheme(w.cfg.UI.Theme)
+	if w.pathBar != nil {
+		w.pathBar.RefreshPalette()
+	}
+	if w.win.Alive() {
+		w.win.Update()
+	}
 }
 
 func (w *MainWindow) scheduleSave() {

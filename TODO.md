@@ -36,19 +36,13 @@ A clean, Nautilus-inspired, keyboard-first file manager for KDE built with Go,
 - [ ] Move to Trash (`Del`) and Permanent Delete (`Shift+Del`) via `DeleteOrTrashJob`
 - [ ] Inline Rename (`F2`) and New Folder (`Ctrl+Shift+N`) targeting the selected/expanded directory
 - [ ] Undo (`Ctrl+Z`) via `kiowidgets.FileUndoManager`
-- [ ] Right-click context menu: Open, Open With (`KOpenWithDialog`), `KFileItemActions`, Properties (`KPropertiesDialog`), Open in Terminal (`KTerminalLauncherJob`)
+- [ ] Right-click context menu: Open With (`KOpenWithDialog`), `KFileItemActions`, Properties (`KPropertiesDialog`), custom actions (bash command, etc takes the file(s) as an arg. These are setup in settings under a new tab.)
 
 ### Milestone 3 — Daily-Driver Ergonomics
-- [ ] Tabs (`Ctrl+T`, `Ctrl+W`, middle-click folder to open in new tab)
 - [ ] Inline filter bar (`Ctrl+F`) with recursive filtering across expanded folders
-- [ ] Hidden files toggle (`Ctrl+H`) persisted in `settings.json`
 - [ ] Drag & Drop (`kiowidgets.DropJob`) onto folders and Places
 - [ ] Keyboard shortcut polish (`Alt+Left`, `Alt+Right`, `Alt+Up`, `Ctrl+L`, `F5` refresh)
 
 ### Post-MVP (Deferred)
-- [ ] Split view
-- [ ] Custom `QStyledItemDelegate` visual polish
 - [ ] Recursive search (ripgrep / Baloo)
 - [ ] Batch rename
-- [ ] Archive browsing / extraction UX
-- [ ] Settings dialog UI

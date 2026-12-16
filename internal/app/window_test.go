@@ -13,6 +13,7 @@ import (
 	"github.com/nomad-software/fml/internal/bridge"
 	"github.com/nomad-software/fml/internal/config"
 	"github.com/nomad-software/gokio"
+	"github.com/nomad-software/gokio/kiowidgets"
 	"github.com/nomad-software/qute"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
@@ -661,6 +662,318 @@ func TestCancelNewFolderDialogKeepsWindowOpen(t *testing.T) {
 
 		if !w.win.Alive() || !w.win.IsVisible() {
 			t.Errorf("main window closed after cancelling New Folder dialog (alive=%v visible=%v)", w.win.Alive(), w.win.IsVisible())
+		}
+	})
+}
+
+func TestNoToolTipsOnPlacesAndFileTree(t *testing.T) {
+	root := makeFixtureDir(t)
+	longName := strings.Repeat("very-long-filename-", 10) + ".txt"
+	if err := os.WriteFile(filepath.Join(root, longName), []byte("long"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 4 }, 5*time.Second) {
+			t.Errorf("expected 4 rows, got %d", w.Tree().RowCount())
+			return
+		}
+		qutetest.Wait(40)
+
+		sendToolTip := func(target *qtwidgets.QWidget, pos qtcore.QPoint, label string) {
+			qtwidgets.QToolTipHideText()
+			globalPos := target.MapToGlobal(pos)
+			ev := qtgui.NewQHelpEventWithType(qtcore.QEventToolTip, pos, globalPos)
+			defer ev.Delete()
+			qtcore.QCoreApplicationSendEvent(target, ev)
+			if qtwidgets.QToolTipIsVisible() || qtwidgets.QToolTipText() != "" {
+				t.Errorf("unexpected tooltip on %s: visible=%v text=%q", label, qtwidgets.QToolTipIsVisible(), qtwidgets.QToolTipText())
+			}
+		}
+
+		// Verify Places sidebar (Places, Remote, Devices) never shows tooltips.
+		placesView := qtwidgets.QAbstractItemViewFromPtr(w.placesView.Ptr(), qtcore.Borrowed)
+		placesVP := placesView.Viewport()
+		placesModel := placesView.Model()
+		sendToolTip(placesView.AsQWidget(), qtcore.QPoint{X: 10, Y: 10}, "placesView")
+		for row := 0; row < placesModel.RowCount(); row++ {
+			idx := placesModel.Index(row, 0)
+			rect := placesView.VisualRect(idx)
+			if rect.IsEmpty() {
+				continue
+			}
+			name, _ := idx.Data().Value().(string)
+			sendToolTip(placesVP, rect.Center(), "places row "+name)
+		}
+
+		// Verify FileTree items and header never expose or show tooltips.
+		tv := w.Tree().Widget()
+		tvVP := tv.Viewport()
+		treeModel := tv.Model()
+		sendToolTip(tv.AsQWidget(), qtcore.QPoint{X: 10, Y: 10}, "fileTree")
+		for row := 0; row < treeModel.RowCount(); row++ {
+			for col := 0; col < 3; col++ {
+				idx := treeModel.Index(row, col)
+				if v := idx.DataFull(int(qtcore.ToolTipRole)); v != nil && v.IsValid() {
+					t.Errorf("fileTree (%d,%d) ToolTipRole = %v, want invalid", row, col, v.Value())
+				}
+				rect := tv.VisualRect(idx)
+				if !rect.IsEmpty() {
+					sendToolTip(tvVP, rect.Center(), "fileTree cell")
+				}
+			}
+		}
+		hdr := tv.Header()
+		hdrVP := hdr.Viewport()
+		for col := 0; col < 3; col++ {
+			if v := treeModel.HeaderDataFull(col, qtcore.Horizontal, int(qtcore.ToolTipRole)); v != nil && v.IsValid() {
+				t.Errorf("fileTree header %d ToolTipRole = %v, want invalid", col, v.Value())
+			}
+			pos := qtcore.QPoint{X: hdr.SectionViewportPosition(col) + 10, Y: hdr.Height() / 2}
+			sendToolTip(hdrVP, pos, "fileTree header")
+		}
+	})
+}
+
+func TestColumnsTabPermissionsAndAlignment(t *testing.T) {
+	root := t.TempDir()
+	dirPath := filepath.Join(root, "alpha")
+	filePath := filepath.Join(root, "readme.md")
+	execPath := filepath.Join(root, "run.sh")
+	if err := os.Mkdir(dirPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dirPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filePath, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filePath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(execPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(execPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+	shotPath := os.Getenv("FML_COLUMNS_SHOT")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		w.Show()
+
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 3 }, 5*time.Second) {
+			t.Errorf("expected 3 rows, got %d", w.Tree().RowCount())
+			w.Delete()
+			return
+		}
+
+		tv := w.Tree().Widget()
+		model := tv.Model()
+		nameCol := int(kiowidgets.KDirModelName)
+		sizeCol := int(kiowidgets.KDirModelSize)
+		modCol := int(kiowidgets.KDirModelModifiedTime)
+		permCol := int(kiowidgets.KDirModelPermissions)
+
+		// Permissions column is hidden by default; Name, Size, Modified are visible.
+		if tv.IsColumnHidden(nameCol) || tv.IsColumnHidden(sizeCol) || tv.IsColumnHidden(modCol) || !tv.IsColumnHidden(permCol) {
+			t.Errorf("initial hidden state = (name:%v size:%v mod:%v perm:%v)",
+				tv.IsColumnHidden(nameCol), tv.IsColumnHidden(sizeCol), tv.IsColumnHidden(modCol), tv.IsColumnHidden(permCol))
+		}
+
+		s := w.newSettingsDialog()
+		if s.tabs.TabText(1) != "Columns" {
+			t.Errorf("tab 1 = %q, want %q", s.tabs.TabText(1), "Columns")
+		}
+		// Name must always be shown and non-toggleable.
+		if !s.columns["name"].shown.IsChecked() || s.columns["name"].shown.IsEnabled() {
+			t.Errorf("name column shown checkbox: checked=%v enabled=%v, want checked=true enabled=false",
+				s.columns["name"].shown.IsChecked(), s.columns["name"].shown.IsEnabled())
+		}
+		if s.columns["size"].align.value() != config.AlignRight {
+			t.Errorf("default size alignment = %q, want right", s.columns["size"].align.value())
+		}
+		if s.columns["modified"].align.value() != config.AlignLeft {
+			t.Errorf("default modified alignment = %q, want left", s.columns["modified"].align.value())
+		}
+		if s.columns["permissions"].shown.IsChecked() {
+			t.Errorf("permissions should be unchecked by default")
+		}
+
+		// Enable Permissions, align Size left, Modified right, Permissions right.
+		s.columns["permissions"].shown.SetChecked(true)
+		s.columns["size"].align.box.SetCurrentIndex(0)        // Left
+		s.columns["modified"].align.box.SetCurrentIndex(1)    // Right
+		s.columns["permissions"].align.box.SetCurrentIndex(1) // Right
+		if !s.apply() {
+			t.Errorf("apply() failed")
+		}
+		qutetest.Wait(40)
+
+		if tv.IsColumnHidden(permCol) {
+			t.Errorf("permissions column still hidden after enabling")
+		}
+		if hdr, _ := model.HeaderData(permCol, qtcore.Horizontal).Value().(string); hdr != "Permissions" {
+			t.Errorf("permissions header = %q, want %q", hdr, "Permissions")
+		}
+
+		// Verify chmod permission strings for dir, regular file, and executable file.
+		permsByName := map[string]string{}
+		for row := 0; row < model.RowCount(); row++ {
+			name, _ := model.Index(row, nameCol).Data().Value().(string)
+			perm, _ := model.Index(row, permCol).Data().Value().(string)
+			permsByName[name] = perm
+		}
+		if got := permsByName["alpha"]; got != "drwxr-xr-x" {
+			t.Errorf("alpha permissions = %q, want %q", got, "drwxr-xr-x")
+		}
+		if got := permsByName["readme.md"]; got != "-rw-r--r--" {
+			t.Errorf("readme.md permissions = %q, want %q", got, "-rw-r--r--")
+		}
+		if got := permsByName["run.sh"]; got != "-rwxr-xr-x" {
+			t.Errorf("run.sh permissions = %q, want %q", got, "-rwxr-xr-x")
+		}
+
+		// Verify permission cells use the system default monospaced font, while
+		// the Permissions header keeps the normal UI font.
+		if fv := model.Index(0, permCol).DataFull(int(qtcore.FontRole)); fv == nil || !fv.IsValid() {
+			t.Errorf("permissions FontRole is invalid, want default monospaced font")
+		} else {
+			wantMono := qtgui.QFontDatabaseGetSystemFont(qtgui.QFontDatabaseFixedFont)
+			defer wantMono.Delete()
+			if fv.TypeName() != "QFont" || fv.ToString() != wantMono.ToString() {
+				t.Errorf("permissions font = (%s) %q, want (QFont) %q", fv.TypeName(), fv.ToString(), wantMono.ToString())
+			}
+		}
+		if hfv := model.HeaderDataFull(permCol, qtcore.Horizontal, int(qtcore.FontRole)); hfv != nil && hfv.IsValid() {
+			t.Errorf("permissions header unexpectedly overrides FontRole: %v", hfv.Value())
+		}
+
+		// Verify updated alignments on both headers and cells.
+		if a := model.Index(1, sizeCol).DataFull(int(qtcore.TextAlignmentRole)).ToInt(); a&int(qtcore.AlignLeft) == 0 {
+			t.Errorf("size cell alignment = %d, want AlignLeft", a)
+		}
+		if a := model.HeaderDataFull(sizeCol, qtcore.Horizontal, int(qtcore.TextAlignmentRole)).ToInt(); a&int(qtcore.AlignLeft) == 0 {
+			t.Errorf("size header alignment = %d, want AlignLeft", a)
+		}
+		if a := model.Index(1, modCol).DataFull(int(qtcore.TextAlignmentRole)).ToInt(); a&int(qtcore.AlignRight) == 0 {
+			t.Errorf("modified cell alignment = %d, want AlignRight", a)
+		}
+		if a := model.HeaderDataFull(modCol, qtcore.Horizontal, int(qtcore.TextAlignmentRole)).ToInt(); a&int(qtcore.AlignRight) == 0 {
+			t.Errorf("modified header alignment = %d, want AlignRight", a)
+		}
+		if a := model.Index(0, permCol).DataFull(int(qtcore.TextAlignmentRole)).ToInt(); a&int(qtcore.AlignRight) == 0 {
+			t.Errorf("permissions cell alignment = %d, want AlignRight", a)
+		}
+		if a := model.HeaderDataFull(permCol, qtcore.Horizontal, int(qtcore.TextAlignmentRole)).ToInt(); a&int(qtcore.AlignRight) == 0 {
+			t.Errorf("permissions header alignment = %d, want AlignRight", a)
+		}
+
+		// Verify rendered header title pixels actually move to the left/right side
+		// of the Size section when its alignment toggles.
+		headerTitleCenterRatio := func(col int) float64 {
+			hdr := tv.Header()
+			pix := hdr.Grab()
+			defer pix.Delete()
+			img := pix.ToImage()
+			defer img.Delete()
+			x0 := hdr.SectionViewportPosition(col) + 4
+			x1 := hdr.SectionViewportPosition(col) + hdr.SectionSize(col) - 4
+			bg := img.PixelColor((x0+x1)/2, 2)
+			minX, maxX := x1, x0
+			for y := 4; y < img.Height()-4; y++ {
+				for x := x0; x < x1; x++ {
+					c := img.PixelColor(x, y)
+					if absInt(int(c.R)-int(bg.R))+absInt(int(c.G)-int(bg.G))+absInt(int(c.B)-int(bg.B)) > 45 {
+						if x < minX {
+							minX = x
+						}
+						if x > maxX {
+							maxX = x
+						}
+					}
+				}
+			}
+			if maxX < minX {
+				return -1
+			}
+			return float64((minX+maxX)/2-x0) / float64(x1-x0)
+		}
+		if ratio := headerTitleCenterRatio(sizeCol); ratio < 0 || ratio >= 0.45 {
+			t.Errorf("left-aligned Size header title center ratio = %.2f, want in [0, 0.45)", ratio)
+		}
+		s.columns["size"].align.box.SetCurrentIndex(1) // Right
+		if !s.apply() {
+			t.Errorf("apply() failed switching size to right")
+		}
+		qutetest.Wait(40)
+		if ratio := headerTitleCenterRatio(sizeCol); ratio <= 0.55 {
+			t.Errorf("right-aligned Size header title center ratio = %.2f, want > 0.55", ratio)
+		}
+		s.columns["size"].align.box.SetCurrentIndex(0) // Left again
+		if !s.apply() {
+			t.Errorf("apply() failed restoring size to left")
+		}
+		qutetest.Wait(40)
+
+		if shotPath != "" {
+			_ = qute.SaveScreenshot(w.QMainWindow(), shotPath)
+		}
+
+		// Hide Size column and verify it hides while Name stays visible, then check persistence.
+		s.columns["size"].shown.SetChecked(false)
+		if !s.apply() {
+			t.Errorf("apply() failed when hiding size")
+		}
+		qutetest.Wait(20)
+		if !tv.IsColumnHidden(sizeCol) || tv.IsColumnHidden(nameCol) {
+			t.Errorf("after hiding size: nameHidden=%v sizeHidden=%v", tv.IsColumnHidden(nameCol), tv.IsColumnHidden(sizeCol))
+		}
+		s.dlg.Delete()
+		w.Delete()
+
+		saved, err := config.LoadFrom(cfgPath)
+		if err != nil {
+			t.Errorf("LoadFrom: %v", err)
+			return
+		}
+		if saved.View.ColumnAlignment("size") != config.AlignLeft ||
+			saved.View.ColumnAlignment("modified") != config.AlignRight ||
+			saved.View.ColumnAlignment("permissions") != config.AlignRight {
+			t.Errorf("saved alignments = %+v", saved.View.ColumnAlignments)
+		}
+
+		// Reopen MainWindow and verify persisted column visibility and alignments restore.
+		w2 := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w2.Delete()
+		w2.Show()
+		qutetest.Wait(40)
+		tv2 := w2.Tree().Widget()
+		if tv2.IsColumnHidden(nameCol) || !tv2.IsColumnHidden(sizeCol) || tv2.IsColumnHidden(modCol) || tv2.IsColumnHidden(permCol) {
+			t.Errorf("restored hidden state = (name:%v size:%v mod:%v perm:%v)",
+				tv2.IsColumnHidden(nameCol), tv2.IsColumnHidden(sizeCol), tv2.IsColumnHidden(modCol), tv2.IsColumnHidden(permCol))
 		}
 	})
 }
