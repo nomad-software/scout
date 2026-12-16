@@ -27,8 +27,7 @@ func selectRowByName(w *MainWindow, target string) bool {
 	for row := 0; row < model.RowCount(); row++ {
 		idx := model.Index(row, 0)
 		if name, _ := idx.Data().Value().(string); name == target {
-			tv.SelectionModel().Select(idx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
-			tv.SetCurrentIndex(idx)
+			tv.SelectionModel().SetCurrentIndex(idx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
 			return true
 		}
 	}

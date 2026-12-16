@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"unsafe"
 
 	"github.com/nomad-software/fml/internal/bridge"
 	"github.com/nomad-software/fml/internal/config"
@@ -135,6 +136,7 @@ func NewWindow(opts Options) *MainWindow {
 	w.placesView = kiofilewidgets.NewKFilePlacesView(w.splitter.Ptr())
 	w.placesView.SetModel(w.placesMod.Ptr())
 	w.placesView.SetAutoResizeItemsEnabled(false)
+	w.placesView.SetDropOnPlaceEnabled(true)
 	placesItemView := qtwidgets.QAbstractItemViewFromPtr(w.placesView.Ptr(), qtcore.Borrowed)
 	placesItemView.SetIconSize(qtcore.QSize{Width: 22, Height: 22})
 	noPlacesTips := &tipFilter{}
@@ -320,8 +322,12 @@ func (w *MainWindow) buildSearchBar(parent *qtwidgets.QWidget) *qtwidgets.QWidge
 		w.fileTree.SetFilter(text)
 	})
 	w.searchInput.OverrideKeyPressEvent(func(super func(*qtgui.QKeyEvent), e *qtgui.QKeyEvent) {
-		if qtcore.Key(e.Key()) == qtcore.Key_Escape {
+		switch qtcore.Key(e.Key()) {
+		case qtcore.Key_Escape:
 			w.closeSearch()
+			return
+		case qtcore.Key_Down, qtcore.Key_Return, qtcore.Key_Enter:
+			w.fileTree.FocusFirstItem()
 			return
 		}
 		super(e)
@@ -456,6 +462,7 @@ func (w *MainWindow) promptNewFile() {
 func (w *MainWindow) wireSignals() {
 	w.pathBar.OnNavigate(func(u string) {
 		w.Navigate(u)
+		w.fileTree.Widget().SetFocus()
 	})
 	w.pathBar.OnCancel(func() {
 		w.fileTree.Widget().SetFocus()
@@ -463,6 +470,9 @@ func (w *MainWindow) wireSignals() {
 
 	w.placesView.OnPlaceActivated(func(u string) {
 		w.Navigate(u)
+	})
+	w.placesView.OnUrlsDropped(func(dest string, event unsafe.Pointer, _ unsafe.Pointer) {
+		w.handleDrop(dest, event)
 	})
 
 	w.fileTree.OnNavigateDir(func(u string) {
@@ -490,6 +500,14 @@ func (w *MainWindow) wireSignals() {
 	})
 	w.fileTree.OnContextMenu(func(globalPos qtcore.QPoint, clicked *kiocore.KFileItem) {
 		w.showContextMenu(globalPos, clicked)
+	})
+	w.fileTree.OnDrop(func(dest string, event *qtgui.QDropEvent) {
+		w.handleDrop(dest, event.Ptr())
+	})
+	w.fileTree.OnEscape(func() {
+		if w.searchBar != nil && w.searchBar.IsVisible() {
+			w.closeSearch()
+		}
 	})
 
 	w.splitter.OnSplitterMoved(func(int, int) {
@@ -523,8 +541,8 @@ func (w *MainWindow) wireShortcuts() {
 	bind("Ctrl+L", func() {
 		w.pathBar.SetEditing(true)
 	})
-	bind("F5", func() { w.fileTree.Reload() })
-	bind("Ctrl+R", func() { w.fileTree.Reload() })
+	bind("F5", w.Refresh)
+	bind("Ctrl+R", w.Refresh)
 	bind("Ctrl+H", func() {
 		w.fileTree.SetShowHidden(!w.fileTree.ShowHidden())
 	})
@@ -538,6 +556,22 @@ func (w *MainWindow) wireShortcuts() {
 	bindTree("F2", func() { w.RenameSelected() })
 	bindTree("Ctrl+Z", func() { w.Undo() })
 	bindTree("Alt+Return", w.ShowProperties)
+}
+
+// Refresh reloads the current directory and refreshes free space.
+func (w *MainWindow) Refresh() {
+	w.fileTree.Reload()
+	if w.loadedURL != "" {
+		w.refreshFreeSpace(w.loadedURL)
+	}
+}
+
+func (w *MainWindow) handleDrop(destDirURL string, dropEvent unsafe.Pointer) {
+	ops.Drop(dropEvent, destDirURL, w.win.Ptr(), func(errMsg string) {
+		if errMsg != "" {
+			w.showError(errMsg)
+		}
+	})
 }
 
 func (w *MainWindow) showError(msg string) {

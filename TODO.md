@@ -39,9 +39,9 @@ A clean, Nautilus-inspired, keyboard-first file manager for KDE built with Go,
 - [x] Right-click context menu: Open With (`KOpenWithDialog`), `KFileItemActions`, Properties (`KPropertiesDialog`), custom actions (bash command, etc takes the file(s) as an arg. These are setup in settings under a new tab.)
 
 ### Milestone 3 — Daily-Driver Ergonomics
-- [ ] Inline filter bar (`Ctrl+F`) with recursive filtering across expanded folders
-- [ ] Drag & Drop (`kiowidgets.DropJob`) onto folders and Places
-- [ ] Keyboard shortcut polish (`Alt+Left`, `Alt+Right`, `Alt+Up`, `Ctrl+L`, `F5` refresh)
+- [x] Inline filter bar (`Ctrl+F`) with recursive filtering across expanded folders
+- [x] Drag & Drop (`kiowidgets.DropJob`) onto folders and Places
+- [x] Keyboard shortcut polish (`Alt+Left`, `Alt+Right`, `Alt+Up`, `Ctrl+L`, `F5` refresh)
 
 ### Post-MVP (Deferred)
 - [ ] Recursive search (fzf / ripgrep / Baloo)

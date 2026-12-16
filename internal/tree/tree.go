@@ -155,7 +155,7 @@ func (p *displayProxy) MapToSource(proxyIndex *qtcore.QModelIndex) *qtcore.QMode
 func (p *displayProxy) Flags(index *qtcore.QModelIndex) qtcore.ItemFlags {
 	if index != nil && index.IsValid() && index.Column() == trailingCol {
 		col0 := p.CreateIndexWithUint64(index.Row(), 0, index.InternalId())
-		return p.Super().Flags(col0) &^ qtcore.ItemIsEditable
+		return p.Super().Flags(col0) &^ (qtcore.ItemIsEditable | qtcore.ItemIsDragEnabled | qtcore.ItemIsDropEnabled)
 	}
 	flags := p.Super().Flags(index)
 	if index != nil && index.IsValid() {
@@ -568,6 +568,8 @@ type FileTree struct {
 	onPrefsChange func()
 	onRename      func(item *kiocore.KFileItem, newName string)
 	onContextMenu func(globalPos qtcore.QPoint, clickedItem *kiocore.KFileItem)
+	onDrop        func(destDirURL string, event *qtgui.QDropEvent)
+	onEscape      func()
 }
 
 // New constructs a FileTree parented to parent and applies initial view preferences.
@@ -583,6 +585,11 @@ func New(parent qtwidgets.QWidgetLike, prefs config.ViewSettings) *FileTree {
 	view.SetSelectionBehavior(qtwidgets.QAbstractItemViewSelectRows)
 	view.SetSelectionMode(qtwidgets.QAbstractItemViewExtendedSelection)
 	view.SetEditTriggers(qtwidgets.QAbstractItemViewNoEditTriggers)
+	view.SetDragEnabled(true)
+	view.SetAcceptDrops(true)
+	view.SetDropIndicatorShown(true)
+	view.SetDragDropMode(qtwidgets.QAbstractItemViewDragDrop)
+	view.SetAutoExpandDelay(750)
 	view.SetIconSize(qtcore.QSize{Width: 22, Height: 22})
 
 	dirModel := kiowidgets.NewKDirModel(view.Ptr())
@@ -693,6 +700,35 @@ func (ft *FileTree) OnRename(f func(item *kiocore.KFileItem, newName string)) {
 // clickedItem is nil when right-clicking empty space.
 func (ft *FileTree) OnContextMenu(f func(globalPos qtcore.QPoint, clickedItem *kiocore.KFileItem)) {
 	ft.onContextMenu = f
+}
+
+// OnDrop registers a callback invoked when dragged items are dropped onto a
+// folder or empty space in the file tree.
+func (ft *FileTree) OnDrop(f func(destDirURL string, event *qtgui.QDropEvent)) {
+	ft.onDrop = f
+}
+
+// OnEscape registers a callback invoked when Escape is pressed in the tree view.
+func (ft *FileTree) OnEscape(f func()) {
+	ft.onEscape = f
+}
+
+// FocusFirstItem moves keyboard focus to the tree view and selects the first
+// visible row, if any.
+func (ft *FileTree) FocusFirstItem() {
+	ft.view.SetFocus()
+	if ft.display.RowCount(qtcore.NewQModelIndex()) <= 0 {
+		return
+	}
+	first := ft.display.Index(0, 0, qtcore.NewQModelIndex())
+	if first == nil || !first.IsValid() {
+		return
+	}
+	if sel := ft.view.SelectionModel(); sel != nil {
+		sel.SetCurrentIndex(first, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+	} else {
+		ft.view.SetCurrentIndex(first)
+	}
 }
 
 // StartRename opens the inline rename editor on the currently selected item's Name cell.
@@ -1103,8 +1139,7 @@ func (ft *FileTree) wireSignals() {
 		if idx != nil && idx.IsValid() {
 			sel := ft.view.SelectionModel()
 			if sel != nil && !sel.IsSelected(idx) {
-				sel.Select(idx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
-				ft.view.SetCurrentIndex(idx)
+				sel.SetCurrentIndex(idx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
 			}
 			clicked = ft.ItemForIndex(idx)
 		} else {
@@ -1120,8 +1155,55 @@ func (ft *FileTree) wireSignals() {
 				ft.activateIndex(idx)
 				return
 			}
+		case qtcore.Key_Escape:
+			if ft.onEscape != nil {
+				ft.onEscape()
+				return
+			}
 		}
 		super(e)
+	})
+
+	ft.view.OverrideDragEnterEvent(func(super func(*qtgui.QDragEnterEvent), e *qtgui.QDragEnterEvent) {
+		if !canAcceptDrop(e.MimeData()) {
+			e.AsQEvent().Ignore()
+			return
+		}
+		super(e)
+		e.AcceptProposedAction()
+	})
+	ft.view.OverrideDragMoveEvent(func(super func(*qtgui.QDragMoveEvent), e *qtgui.QDragMoveEvent) {
+		if !canAcceptDrop(e.MimeData()) {
+			e.AsQEvent().Ignore()
+			return
+		}
+		super(e)
+		dest := ft.dropTargetURL(e.Position().ToPoint())
+		if dest == "" || isSelfOrDescendantDrop(e.MimeData(), dest) {
+			e.AsQEvent().Ignore()
+			return
+		}
+		if !e.IsAccepted() {
+			e.AcceptProposedAction()
+		}
+	})
+	ft.view.OverrideDropEvent(func(_ func(*qtgui.QDropEvent), e *qtgui.QDropEvent) {
+		// Clear QTreeView's drag indicator, auto-scroll, and spring-loaded expand timer.
+		leaveEv := qtgui.NewQDragLeaveEvent()
+		qtcore.QCoreApplicationSendEvent(ft.view, leaveEv)
+		leaveEv.Delete()
+
+		if !canAcceptDrop(e.MimeData()) || ft.onDrop == nil {
+			e.Ignore()
+			return
+		}
+		dest := ft.dropTargetURL(e.Position().ToPoint())
+		if dest == "" || isSelfOrDescendantDrop(e.MimeData(), dest) {
+			e.Ignore()
+			return
+		}
+		e.AcceptProposedAction()
+		ft.onDrop(dest, e)
 	})
 
 	ft.view.OverrideResizeEvent(func(super func(*qtgui.QResizeEvent), e *qtgui.QResizeEvent) {
@@ -1246,6 +1328,55 @@ func (ft *FileTree) activateIndex(idx *qtcore.QModelIndex) {
 	if ft.onOpenFile != nil {
 		ft.onOpenFile(item)
 	}
+}
+
+func (ft *FileTree) dropTargetURL(pos qtcore.QPoint) string {
+	idx := ft.view.IndexAt(pos)
+	if idx != nil && idx.IsValid() {
+		if item := ft.ItemForIndex(idx); item != nil && !item.IsNull() {
+			if item.IsDir() {
+				return item.Url()
+			}
+			if up := kiocore.UpUrl(item.Url()); up != "" {
+				return up
+			}
+		}
+	}
+	return ft.currentURL
+}
+
+func canAcceptDrop(md *qtcore.QMimeData) bool {
+	if md == nil || !md.Alive() {
+		return false
+	}
+	return md.HasUrls() || kiowidgets.CanPasteMimeData(md.Ptr())
+}
+
+func isSelfOrDescendantDrop(md *qtcore.QMimeData, destDirURL string) bool {
+	if md == nil || !md.Alive() || !md.HasUrls() {
+		return false
+	}
+	dest := strings.TrimRight(bridge.NormalizeLocationURL(destDirURL), "/")
+	if dest == "" {
+		return false
+	}
+	urls := md.Urls()
+	rejected := false
+	for _, u := range urls {
+		if u == nil {
+			continue
+		}
+		raw := u.ToString()
+		u.Delete()
+		src := strings.TrimRight(bridge.NormalizeLocationURL(raw), "/")
+		if src == "" {
+			continue
+		}
+		if dest == src || strings.HasPrefix(dest, src+"/") {
+			rejected = true
+		}
+	}
+	return rejected
 }
 
 func (ft *FileTree) emitStatus() {
