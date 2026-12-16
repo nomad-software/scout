@@ -119,12 +119,15 @@ func TestWindowListsAndExpandsFolders(t *testing.T) {
 		if fileSize == "" {
 			t.Errorf("file size is empty for readme.md, want non-empty")
 		}
-		// Verify Modified column header, right alignment, and full timestamp format.
+		// Verify Modified column header, left alignment, and full timestamp format.
 		if hdr, _ := model.HeaderData(2, qtcore.Horizontal).Value().(string); hdr != "Modified" {
 			t.Errorf("column 2 header = %q, want %q", hdr, "Modified")
 		}
-		if align := model.Index(2, 2).DataFull(int(qtcore.TextAlignmentRole)).ToInt(); align&int(qtcore.AlignRight) == 0 {
-			t.Errorf("column 2 alignment = %d, want AlignRight set", align)
+		if hdrAlign := model.HeaderDataFull(2, qtcore.Horizontal, int(qtcore.TextAlignmentRole)).ToInt(); hdrAlign&int(qtcore.AlignLeft) == 0 {
+			t.Errorf("column 2 header alignment = %d, want AlignLeft set", hdrAlign)
+		}
+		if align := model.Index(2, 2).DataFull(int(qtcore.TextAlignmentRole)).ToInt(); align&int(qtcore.AlignLeft) == 0 {
+			t.Errorf("column 2 alignment = %d, want AlignLeft set", align)
 		}
 		dateStr, _ := model.Index(2, 2).Data().Value().(string)
 		if _, err := time.Parse("2006-01-02 15:04:05", dateStr); err != nil {
@@ -190,8 +193,8 @@ func TestToolbarAndPathBarLayout(t *testing.T) {
 		}
 
 		// Verify custom path bar shows full path in breadcrumbs, Edit button is always visible,
-		// draws a native input border at native QLineEdit height, and clicking Edit toggles
-		// text-only mode (never hiding the Edit button).
+		// draws a native input border slightly taller than a bare QLineEdit, and clicking Edit
+		// toggles text-only mode (never hiding the Edit button).
 		if w.pathBar.IsEditing() {
 			t.Errorf("path bar should start in breadcrumb mode")
 		}
@@ -203,8 +206,8 @@ func TestToolbarAndPathBarLayout(t *testing.T) {
 		nativeH := probe.SizeHint().Height
 		probe.Delete()
 		pbWidget := w.pathBar.Widget()
-		if gotH := pbWidget.Height(); gotH < nativeH {
-			t.Errorf("path bar height = %d, want >= native QLineEdit height %d", gotH, nativeH)
+		if gotH := pbWidget.Height(); gotH <= nativeH {
+			t.Errorf("path bar height = %d, want > native QLineEdit height %d", gotH, nativeH)
 		}
 
 		// Render the path bar directly to verify the native border and non-dark AlternateBase fill.

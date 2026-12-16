@@ -112,17 +112,23 @@ type PathBar struct {
 	onCancel   func()
 }
 
+// extraBarHeight adds a slight vertical bump above the native QLineEdit height
+// so breadcrumb segments and the Edit button have comfortable top/bottom room.
+const extraBarHeight = 4
+
 // New constructs a PathBar parented to parent using a real native QLineEdit.
 func New(parent qtwidgets.QWidgetLike, editIcon *qtgui.QIcon) *PathBar {
 	pb := &PathBar{}
 
 	edit := qtwidgets.NewQLineEdit(parent)
 	edit.SetObjectName("pathLineEdit")
-	nativeH := edit.SizeHint().Height
-	innerH := nativeH - 6
+	barH := edit.SizeHint().Height + extraBarHeight
+	innerH := barH - 6
 	if innerH < 22 {
 		innerH = 22
+		barH = innerH + 6
 	}
+	edit.SetFixedHeight(barH)
 
 	lay := qtwidgets.NewQHBoxLayout(edit)
 	lay.SetContentsMargins(qtcore.QMargins{Left: 6, Top: 3, Right: 4, Bottom: 3})

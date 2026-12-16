@@ -24,8 +24,8 @@ type Status struct {
 }
 
 // trailingCol is a virtual empty column appended after all KDirModel columns
-// (like Dolphin) so the right-aligned Modified column is pulled away from the
-// right edge and its trailing gap width can be resized and persisted.
+// (like Dolphin) so the Modified column is pulled away from the right edge
+// and its trailing gap width can be resized and persisted.
 const trailingCol = int(kiowidgets.KDirModelColumnCount)
 
 // defaultTrailingWidth is the initial empty trailing column width in pixels
@@ -34,7 +34,7 @@ const defaultTrailingWidth = 20
 
 // displayProxy sits between KDirSortFilterProxyModel and QTreeView to format
 // the Size column (hiding folder sizes unless enabled), format the Modified
-// column (renamed from Date, right-aligned, always showing full absolute
+// column (renamed from Date, left-aligned, always showing full absolute
 // timestamps), and expose the trailing empty column.
 type displayProxy struct {
 	qtcore.QIdentityProxyModelBase
@@ -61,7 +61,7 @@ func (p *displayProxy) HeaderData(section int, orientation qtcore.Orientations, 
 			case qtcore.DisplayRole:
 				return qtcore.NewQVariantOf("Modified")
 			case qtcore.TextAlignmentRole:
-				return qtcore.NewQVariantOf(int(qtcore.AlignRight | qtcore.AlignVCenter))
+				return qtcore.NewQVariantOf(int(qtcore.AlignLeft | qtcore.AlignVCenter))
 			}
 		}
 	}
@@ -75,7 +75,7 @@ func (p *displayProxy) Data(idx *qtcore.QModelIndex, role int) *qtcore.QVariant 
 		}
 		col := kiowidgets.KDirModelModelColumns(idx.Column())
 		if col == kiowidgets.KDirModelModifiedTime && role == int(qtcore.TextAlignmentRole) {
-			return qtcore.NewQVariantOf(int(qtcore.AlignRight | qtcore.AlignVCenter))
+			return qtcore.NewQVariantOf(int(qtcore.AlignLeft | qtcore.AlignVCenter))
 		}
 		if role == int(qtcore.DisplayRole) {
 			switch col {
@@ -417,7 +417,7 @@ func (ft *FileTree) TrailingWidth() int {
 }
 
 // fitModifiedColumn sizes the Modified column snugly to the rendered width of
-// the configured date format so there is no wasted gap to the left of the date.
+// the configured date format so there is no wasted gap beside the date.
 func (ft *FileTree) fitModifiedColumn() {
 	col := int(kiowidgets.KDirModelModifiedTime)
 	if ft.view.IsColumnHidden(col) {
