@@ -2,6 +2,7 @@ package tree
 
 import (
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/nomad-software/fml/internal/bridge"
@@ -41,11 +42,67 @@ type displayProxy struct {
 	dirModel        *kiowidgets.KDirModel
 	sortProxy       *qtcore.QSortFilterProxyModel
 	showFolderSizes bool
+	sizeFormat      string
 	dateFormat      string
 }
 
 func (p *displayProxy) ColumnCount(parent *qtcore.QModelIndex) int {
 	return p.Super().ColumnCount(parent) + 1
+}
+
+func (p *displayProxy) RowCount(parent *qtcore.QModelIndex) int {
+	if parent != nil && parent.IsValid() && parent.Column() == trailingCol {
+		return 0
+	}
+	return p.Super().RowCount(parent)
+}
+
+func (p *displayProxy) HasChildren(parent *qtcore.QModelIndex) bool {
+	if parent != nil && parent.IsValid() && parent.Column() == trailingCol {
+		return false
+	}
+	return p.Super().HasChildren(parent)
+}
+
+func (p *displayProxy) Index(row, column int, parent *qtcore.QModelIndex) *qtcore.QModelIndex {
+	if column == trailingCol {
+		col0 := p.Super().Index(row, 0, parent)
+		if col0 == nil || !col0.IsValid() {
+			return qtcore.NewQModelIndex()
+		}
+		return p.CreateIndexWithUint64(row, trailingCol, col0.InternalId())
+	}
+	return p.Super().Index(row, column, parent)
+}
+
+func (p *displayProxy) Parent(child *qtcore.QModelIndex) *qtcore.QModelIndex {
+	if child != nil && child.IsValid() && child.Column() == trailingCol {
+		col0 := p.CreateIndexWithUint64(child.Row(), 0, child.InternalId())
+		return p.Super().Parent(col0)
+	}
+	return p.Super().Parent(child)
+}
+
+func (p *displayProxy) Sibling(row, column int, idx *qtcore.QModelIndex) *qtcore.QModelIndex {
+	if idx != nil && idx.IsValid() && (column == trailingCol || idx.Column() == trailingCol) {
+		return p.Index(row, column, p.Parent(idx))
+	}
+	return p.Super().Sibling(row, column, idx)
+}
+
+func (p *displayProxy) MapToSource(proxyIndex *qtcore.QModelIndex) *qtcore.QModelIndex {
+	if proxyIndex != nil && proxyIndex.IsValid() && proxyIndex.Column() == trailingCol {
+		return qtcore.NewQModelIndex()
+	}
+	return p.Super().MapToSource(proxyIndex)
+}
+
+func (p *displayProxy) Flags(index *qtcore.QModelIndex) qtcore.ItemFlags {
+	if index != nil && index.IsValid() && index.Column() == trailingCol {
+		col0 := p.CreateIndexWithUint64(index.Row(), 0, index.InternalId())
+		return p.Super().Flags(col0)
+	}
+	return p.Super().Flags(index)
 }
 
 func (p *displayProxy) HeaderData(section int, orientation qtcore.Orientations, role int) *qtcore.QVariant {
@@ -80,10 +137,22 @@ func (p *displayProxy) Data(idx *qtcore.QModelIndex, role int) *qtcore.QVariant 
 		if role == int(qtcore.DisplayRole) {
 			switch col {
 			case kiowidgets.KDirModelSize:
-				if !p.showFolderSizes {
-					if item := p.itemForProxyIndex(idx); item != nil && !item.IsNull() && item.IsDir() {
-						return qtcore.NewQVariant()
+				if item := p.itemForProxyIndex(idx); item != nil && !item.IsNull() {
+					if item.IsDir() {
+						if !p.showFolderSizes {
+							return qtcore.NewQVariant()
+						}
+						sup := p.Super().Data(idx, role)
+						if s, ok := sup.Value().(string); !ok || s == "" || strings.HasSuffix(s, " item") || strings.HasSuffix(s, " items") {
+							return sup
+						}
+						return qtcore.NewQVariantOf(config.FormatSize(item.Size(), p.sizeFormat))
 					}
+					sup := p.Super().Data(idx, role)
+					if s, ok := sup.Value().(string); !ok || s == "" {
+						return sup
+					}
+					return qtcore.NewQVariantOf(config.FormatSize(item.Size(), p.sizeFormat))
 				}
 			case kiowidgets.KDirModelModifiedTime:
 				if item := p.itemForProxyIndex(idx); item != nil && !item.IsNull() {
@@ -127,8 +196,75 @@ func (p *displayProxy) itemForProxyIndex(idx *qtcore.QModelIndex) *kiocore.KFile
 	return item
 }
 
+// cellHPadding is the extra horizontal padding (left and right) added to the
+// Size and Modified columns so their text does not sit flush against column edges.
+const cellHPadding = 5
+
+func isPaddedColumn(col int) bool {
+	c := kiowidgets.KDirModelModelColumns(col)
+	return c == kiowidgets.KDirModelSize || c == kiowidgets.KDirModelModifiedTime
+}
+
+// paddedHeaderView adds cellHPadding horizontal padding to the header labels of
+// the Size and Modified columns so column titles align with their padded cells.
+type paddedHeaderView struct {
+	qtwidgets.QHeaderViewBase
+}
+
+func (h *paddedHeaderView) PaintSection(painter *qtgui.QPainter, rect qtcore.QRect, logicalIndex int) {
+	if !isPaddedColumn(logicalIndex) {
+		h.Super().PaintSection(painter, rect, logicalIndex)
+		return
+	}
+	if rect.IsEmpty() {
+		return
+	}
+
+	opt := qtwidgets.NewQStyleOptionHeader()
+	defer opt.Delete()
+	h.Super().InitStyleOptionForIndex(opt, logicalIndex)
+	opt.SetRect(rect)
+
+	style := h.Style()
+	painter.Save()
+	defer painter.Restore()
+
+	// Draw full-width native header background and section border.
+	style.DrawControlFull(qtwidgets.QStyleCE_HeaderSection, opt.AsQStyleOption(), painter, h)
+
+	// Draw the native sort indicator arrow if active on this section.
+	if opt.SortIndicator() != qtwidgets.QStyleOptionHeaderNone {
+		arrowRect := style.SubElementRectFull(qtwidgets.QStyleSE_HeaderArrow, opt.AsQStyleOption(), h)
+		opt.SetRect(arrowRect)
+		style.DrawPrimitiveFull(qtwidgets.QStylePE_IndicatorHeaderArrow, opt.AsQStyleOption(), painter, h)
+		opt.SetRect(rect)
+	}
+
+	// Inset the header label horizontally by cellHPadding on both sides.
+	labelRect := style.SubElementRectFull(qtwidgets.QStyleSE_HeaderLabel, opt.AsQStyleOption(), h)
+	labelRect = labelRect.Adjusted(cellHPadding, 0, -cellHPadding, 0)
+	if labelRect.Width > 0 {
+		fm := opt.FontMetrics()
+		defer fm.Delete()
+		if text := opt.Text(); text != "" {
+			opt.SetText(fm.ElidedText(text, qtcore.ElideRight, labelRect.Width))
+		}
+		opt.SetRect(labelRect)
+		style.DrawControlFull(qtwidgets.QStyleCE_HeaderLabel, opt.AsQStyleOption(), painter, h)
+	}
+}
+
+func (h *paddedHeaderView) SectionSizeFromContents(logicalIndex int) qtcore.QSize {
+	sz := h.Super().SectionSizeFromContents(logicalIndex)
+	if isPaddedColumn(logicalIndex) {
+		sz.Width += cellHPadding * 2
+	}
+	return sz
+}
+
 // hiddenFadeDelegate renders hidden files and folders at 60% opacity (both
-// icon and text across all columns) using Qt's standard QStyledItemDelegate.
+// icon and text across all columns) and adds horizontal text padding to the
+// Size and Modified columns using Qt's native QStyle primitives.
 type hiddenFadeDelegate struct {
 	qtwidgets.QStyledItemDelegateBase
 	display *displayProxy
@@ -138,11 +274,77 @@ func (d *hiddenFadeDelegate) Paint(painter *qtgui.QPainter, option *qtwidgets.QS
 	if item := d.display.itemForProxyIndex(index); item != nil && !item.IsNull() && item.IsHidden() {
 		painter.Save()
 		painter.SetOpacity(0.6)
-		d.Super().Paint(painter, option, index)
-		painter.Restore()
+		defer painter.Restore()
+	}
+	if index != nil && index.IsValid() && isPaddedColumn(index.Column()) {
+		d.paintPaddedText(painter, option, index)
 		return
 	}
 	d.Super().Paint(painter, option, index)
+}
+
+func (d *hiddenFadeDelegate) SizeHint(option *qtwidgets.QStyleOptionViewItem, index *qtcore.QModelIndex) qtcore.QSize {
+	sz := d.Super().SizeHint(option, index)
+	if index != nil && index.IsValid() && isPaddedColumn(index.Column()) {
+		sz.Width += cellHPadding * 2
+	}
+	return sz
+}
+
+func (d *hiddenFadeDelegate) paintPaddedText(painter *qtgui.QPainter, option *qtwidgets.QStyleOptionViewItem, index *qtcore.QModelIndex) {
+	widget := option.Widget()
+	var style *qtwidgets.QStyle
+	if widget != nil {
+		style = widget.Style()
+	}
+	if style == nil {
+		style = qtwidgets.QApplicationStyle()
+	}
+
+	// Paint full-width native background (selection, hover, focus) so row highlights stay continuous.
+	style.DrawPrimitiveFull(qtwidgets.QStylePE_PanelItemViewItem, option.AsQStyleOption(), painter, widget)
+
+	text, _ := index.Data().Value().(string)
+	if text == "" {
+		return
+	}
+
+	hMargin := style.PixelMetricFull(qtwidgets.QStylePM_FocusFrameHMargin, option.AsQStyleOption(), widget) + 1
+	pad := hMargin + cellHPadding
+	textRect := option.Rect().Adjusted(pad, 0, -pad, 0)
+	if textRect.Width <= 0 {
+		return
+	}
+
+	align := option.DisplayAlignment()
+	if v := index.DataFull(int(qtcore.TextAlignmentRole)); v != nil && v.IsValid() {
+		if a := v.ToInt(); a != 0 {
+			align = qtcore.Alignment(a)
+		}
+	}
+	if align == 0 {
+		align = qtcore.AlignLeft | qtcore.AlignVCenter
+	}
+
+	fm := option.FontMetrics()
+	defer fm.Delete()
+	elided := fm.ElidedText(text, option.TextElideMode(), textRect.Width)
+
+	pal := option.Palette()
+	defer pal.Delete()
+	font := option.Font()
+	defer font.Delete()
+
+	textRole := qtgui.QPaletteText
+	if option.State()&qtwidgets.QStyleState_Selected != 0 {
+		textRole = qtgui.QPaletteHighlightedText
+	}
+	enabled := option.State()&qtwidgets.QStyleState_Enabled != 0
+
+	painter.Save()
+	painter.SetFont(font)
+	style.DrawItemTextFull(painter, textRect, int(align), pal, enabled, elided, textRole)
+	painter.Restore()
 }
 
 // FileTree wraps a QTreeView backed by KDirModel -> KDirSortFilterProxyModel ->
@@ -195,10 +397,18 @@ func New(parent qtwidgets.QWidgetLike, prefs config.ViewSettings) *FileTree {
 		dirModel:        dirModel,
 		sortProxy:       qtProxy,
 		showFolderSizes: prefs.ShowFolderSizes,
+		sizeFormat:      prefs.SizeFormat,
 		dateFormat:      prefs.DateFormat,
 	}
 	qtcore.NewQIdentityProxyModelWith(disp, view)
 	disp.SetSourceModel(qtProxy)
+
+	hdr := &paddedHeaderView{}
+	qtwidgets.NewQHeaderViewWith(hdr, qtcore.Horizontal, view)
+	hdr.SetDefaultAlignment(qtcore.AlignLeft | qtcore.AlignVCenter)
+	hdr.SetSectionsMovable(true)
+	hdr.SetFirstSectionMovable(false)
+	view.SetHeader(hdr)
 
 	view.SetModel(disp)
 	view.SetSortingEnabled(true)
@@ -298,13 +508,15 @@ func (ft *FileTree) SetFilter(pattern string) {
 	ft.emitStatus()
 }
 
-// ApplyViewPrefs updates hidden files, folder sizes, date format, folders-first,
-// columns, and sort settings live.
+// ApplyViewPrefs updates hidden files, folder sizes, size format, date format,
+// folders-first, columns, and sort settings live.
 func (ft *FileTree) ApplyViewPrefs(prefs config.ViewSettings) {
 	hiddenChanged := ft.dirModel.DirLister().ShowHiddenFiles() != prefs.ShowHidden
 	dateFormatChanged := ft.display.dateFormat != prefs.DateFormat
-	displayChanged := ft.display.showFolderSizes != prefs.ShowFolderSizes || dateFormatChanged
+	sizeFormatChanged := ft.display.sizeFormat != prefs.SizeFormat
+	displayChanged := ft.display.showFolderSizes != prefs.ShowFolderSizes || dateFormatChanged || sizeFormatChanged
 	ft.display.showFolderSizes = prefs.ShowFolderSizes
+	ft.display.sizeFormat = prefs.SizeFormat
 	ft.display.dateFormat = prefs.DateFormat
 	ft.proxyModel.SetSortFoldersFirst(prefs.FoldersFirst)
 	ft.applyPrefs(prefs, dateFormatChanged)
@@ -336,6 +548,7 @@ func (ft *FileTree) TargetDirURL() string {
 func (ft *FileTree) CapturePrefs(prefs *config.ViewSettings) {
 	prefs.ShowHidden = ft.ShowHidden()
 	prefs.ShowFolderSizes = ft.display.showFolderSizes
+	prefs.SizeFormat = ft.display.sizeFormat
 	prefs.DateFormat = ft.display.dateFormat
 	prefs.FoldersFirst = ft.proxyModel.SortFoldersFirst()
 
@@ -392,7 +605,7 @@ func (ft *FileTree) SelectedItems() []*kiocore.KFileItem {
 // Status computes the current directory item count and selection statistics.
 func (ft *FileTree) Status() Status {
 	st := Status{
-		TotalItems: ft.display.RowCount(),
+		TotalItems: ft.display.RowCount(qtcore.NewQModelIndex()),
 	}
 	for _, item := range ft.SelectedItems() {
 		st.SelectedCount++
@@ -408,7 +621,7 @@ func (ft *FileTree) Status() Status {
 
 // RowCount returns the number of top-level rows visible in the tree.
 func (ft *FileTree) RowCount() int {
-	return ft.display.RowCount()
+	return ft.display.RowCount(qtcore.NewQModelIndex())
 }
 
 // TrailingWidth returns the configured width of the empty trailing column.
@@ -434,8 +647,8 @@ func (ft *FileTree) fitModifiedColumn() {
 	dateW := fm.HorizontalAdvance(config.FormatTime(sample, layout))
 	hdrW := fm.HorizontalAdvance("Modified") + 24
 
-	// Match Qt's minimal horizontal text cell margin with no extra left padding.
-	margin := ft.view.Style().PixelMetric(qtwidgets.QStylePM_FocusFrameHMargin)*2 + 6
+	// Match Qt's horizontal text cell margin plus our left/right column padding.
+	margin := (ft.view.Style().PixelMetric(qtwidgets.QStylePM_FocusFrameHMargin)+1+cellHPadding)*2 + 4
 	w := dateW + margin
 	if minW := hdrW + margin; w < minW {
 		w = minW

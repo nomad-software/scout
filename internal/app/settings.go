@@ -55,6 +55,7 @@ type settingsDialog struct {
 	tabs             *qtwidgets.QTabWidget
 	showHidden       *qtwidgets.QCheckBox
 	showFolderSizes  *qtwidgets.QCheckBox
+	sizeFormat       *qtwidgets.QComboBox
 	dateFormatPreset *qtwidgets.QComboBox
 	dateFormatInput  *qtwidgets.QLineEdit
 	datePreview      *qtwidgets.QLabel
@@ -73,7 +74,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	if cfg.Window.SettingsWidth >= minDialogWidth && cfg.Window.SettingsHeight >= minDialogHeight {
 		dlg.Resize(cfg.Window.SettingsWidth, cfg.Window.SettingsHeight)
 	} else {
-		dlg.Resize(520, 360)
+		dlg.Resize(520, 390)
 	}
 
 	root := qtwidgets.NewQVBoxLayout(dlg)
@@ -97,6 +98,17 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	showFolderSizes.SetObjectName("settingsShowFolderSizes")
 	s.showFolderSizes = showFolderSizes
 	vf.AddRowText("", showFolderSizes)
+
+	sizeLabels := make([]string, len(config.SizeFormatOptions))
+	sizeValues := make([]string, len(config.SizeFormatOptions))
+	for i, opt := range config.SizeFormatOptions {
+		sizeLabels[i] = opt.Label
+		sizeValues[i] = opt.Format
+	}
+	sizeFmt := newChoice(sizeLabels, sizeValues, cfg.View.SizeFormat)
+	sizeFmt.box.SetObjectName("settingsSizeFormat")
+	s.sizeFormat = sizeFmt.box
+	vf.AddRowText("Size format:", sizeFmt.box)
 
 	sortCol := newChoice(
 		[]string{"Name", "Size", "Modified", "Type"},
@@ -191,12 +203,15 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		}
 		w.cfg.View.ShowHidden = showHidden.IsChecked()
 		w.cfg.View.ShowFolderSizes = showFolderSizes.IsChecked()
+		w.cfg.View.SizeFormat = sizeFmt.value()
 		w.cfg.View.DateFormat = dfmt
 		w.cfg.View.FoldersFirst = foldersFirst.IsChecked()
 		w.cfg.View.SortColumn = sortCol.value()
 		w.cfg.View.SortOrder = sortOrder.value()
 
 		w.fileTree.ApplyViewPrefs(w.cfg.View)
+		w.updateStatus(w.fileTree.Status())
+		w.updateFreeSpaceLabel()
 
 		if err := w.SaveSettings(); err != nil {
 			qtwidgets.QMessageBoxWarning(dlg, "Files", "The settings could not be saved:\n"+err.Error())

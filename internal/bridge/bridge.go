@@ -1,12 +1,12 @@
 package bridge
 
 import (
-	"fmt"
 	"net/url"
 	"path/filepath"
 	"strings"
 	"unsafe"
 
+	"github.com/nomad-software/fml/internal/config"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiowidgets"
 	"github.com/nomad-software/qute/qtcore"
@@ -209,15 +209,5 @@ func ColumnIndex(key string) int {
 
 // FormatBytes formats a byte count using binary IEC units (B, KiB, MiB, GiB, TiB).
 func FormatBytes(b uint64) string {
-	const unit = 1024
-	if b < unit {
-		return fmt.Sprintf("%d B", b)
-	}
-	div, exp := uint64(unit), 0
-	for n := b / unit; n >= unit && exp < 4; n /= unit {
-		div *= unit
-		exp++
-	}
-	suffixes := []string{"KiB", "MiB", "GiB", "TiB", "PiB"}
-	return fmt.Sprintf("%.1f %s", float64(b)/float64(div), suffixes[exp])
+	return config.FormatSize(b, config.DefaultSizeFormat)
 }

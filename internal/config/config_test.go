@@ -28,6 +28,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	want.Window.Height = 900
 	want.Window.SidebarWidth = 260
 	want.View.ShowHidden = true
+	want.View.SizeFormat = SizeFormatSI
 	want.View.SortColumn = "modified"
 	want.View.SortOrder = "desc"
 	want.View.ColumnWidths["name"] = 500
@@ -44,6 +45,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 		t.Errorf("window = %+v, want %+v", got.Window, want.Window)
 	}
 	if got.View.ShowHidden != want.View.ShowHidden ||
+		got.View.SizeFormat != want.View.SizeFormat ||
 		got.View.SortColumn != want.View.SortColumn ||
 		got.View.SortOrder != want.View.SortOrder ||
 		got.View.ColumnWidths["name"] != 500 {
@@ -53,7 +55,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 
 func TestNormalizeClampsInvalidValues(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	if err := os.WriteFile(path, []byte(`{"window":{"width":10,"height":0,"sidebar_width":-5},"view":{"sort_column":"bogus","sort_order":"sideways"}}`), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(`{"window":{"width":10,"height":0,"sidebar_width":-5},"view":{"size_format":"bogus","sort_column":"bogus","sort_order":"sideways"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	got, err := LoadFrom(path)
@@ -63,6 +65,9 @@ func TestNormalizeClampsInvalidValues(t *testing.T) {
 	def := Default()
 	if got.Window != def.Window {
 		t.Errorf("window = %+v, want defaults %+v", got.Window, def.Window)
+	}
+	if got.View.SizeFormat != def.View.SizeFormat {
+		t.Errorf("size_format = %q, want default %q", got.View.SizeFormat, def.View.SizeFormat)
 	}
 	if got.View.SortColumn != def.View.SortColumn || got.View.SortOrder != def.View.SortOrder {
 		t.Errorf("sort = (%q, %q), want defaults", got.View.SortColumn, got.View.SortOrder)

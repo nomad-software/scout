@@ -50,9 +50,11 @@ type MainWindow struct {
 	saveTimer   *qtcore.QTimer
 	ready       bool
 	loadedURL   string
-	history     []string
-	histIndex   int
-	freeSpaceID uint64
+	history        []string
+	histIndex      int
+	freeSpaceID    uint64
+	freeSpaceAvail uint64
+	hasFreeSpace   bool
 }
 
 // NewWindow creates and wires the main file manager window.
@@ -365,7 +367,14 @@ func (w *MainWindow) runAction(id string) {
 
 func (w *MainWindow) promptName(title, label string) (string, bool) {
 	dlg := qtwidgets.NewQDialog(w.win)
-	defer dlg.Delete()
+	defer func() {
+		if dlg.Alive() {
+			dlg.DeleteLater()
+		}
+		if w.fileTree != nil && w.fileTree.Widget().Alive() {
+			w.fileTree.Widget().SetFocus()
+		}
+	}()
 	dlg.SetWindowTitle(title)
 	dlg.SetMinimumWidth(420)
 
@@ -395,7 +404,7 @@ func (w *MainWindow) promptName(title, label string) (string, bool) {
 	dlg.Resize(420, dlg.SizeHint().Height)
 	input.SetFocus()
 
-	if dlg.Exec() != int(qtwidgets.QDialogAccepted) {
+	if dlg.Exec() != int(qtwidgets.QDialogAccepted) || !input.Alive() {
 		return "", false
 	}
 	return strings.TrimSpace(input.Text()), true
@@ -529,7 +538,7 @@ func (w *MainWindow) updateStatus(st tree.Status) {
 	if st.SelectedCount > 0 {
 		fmt.Fprintf(&b, " — %d selected", st.SelectedCount)
 		if st.SelectedFiles > 0 {
-			fmt.Fprintf(&b, " (%s)", bridge.FormatBytes(st.SelectedBytes))
+			fmt.Fprintf(&b, " (%s)", config.FormatSize(st.SelectedBytes, w.cfg.View.SizeFormat))
 		}
 	}
 	w.statusLeft.SetText(b.String())
@@ -538,17 +547,32 @@ func (w *MainWindow) updateStatus(st tree.Status) {
 func (w *MainWindow) refreshFreeSpace(u string) {
 	w.freeSpaceID++
 	gen := w.freeSpaceID
+	w.hasFreeSpace = false
 	w.statusRight.SetText("")
 	ops.QueryFreeSpace(u, func(avail, _ uint64, ok bool) {
 		if gen != w.freeSpaceID || !w.win.Alive() {
 			return
 		}
 		if !ok {
+			w.hasFreeSpace = false
 			w.statusRight.SetText("")
 			return
 		}
-		w.statusRight.SetText(bridge.FormatBytes(avail) + " free")
+		w.freeSpaceAvail = avail
+		w.hasFreeSpace = true
+		w.updateFreeSpaceLabel()
 	})
+}
+
+func (w *MainWindow) updateFreeSpaceLabel() {
+	if !w.win.Alive() || !w.statusRight.Alive() {
+		return
+	}
+	if !w.hasFreeSpace {
+		w.statusRight.SetText("")
+		return
+	}
+	w.statusRight.SetText(config.FormatSize(w.freeSpaceAvail, w.cfg.View.SizeFormat) + " free")
 }
 
 func (w *MainWindow) scheduleSave() {

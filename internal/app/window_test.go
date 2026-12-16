@@ -543,3 +543,124 @@ func TestTrailingColumnWidthPersists(t *testing.T) {
 		}
 	})
 }
+
+func TestSizeFormatSettingUpdatesViewAndStatus(t *testing.T) {
+	root := t.TempDir()
+	// 1,500,000 bytes: 1.4 MiB (IEC), 1.5 MB (SI), 1.4 MB (JEDEC), 1,500,000 B (Bytes).
+	if err := os.WriteFile(filepath.Join(root, "sample.bin"), make([]byte, 1500000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 1 }, 5*time.Second) {
+			t.Errorf("expected 1 file row, got %d", w.Tree().RowCount())
+			return
+		}
+
+		model := w.Tree().Widget().Model()
+		// Select the file so statusLeft includes its formatted size.
+		w.Tree().Widget().SelectionModel().Select(model.Index(0, 0), qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+
+		if got, _ := model.Index(0, 1).Data().Value().(string); got != "1.4 MiB" {
+			t.Errorf("default size = %q, want %q", got, "1.4 MiB")
+		}
+		if got := w.statusLeft.Text(); !strings.Contains(got, "(1.4 MiB)") {
+			t.Errorf("default statusLeft = %q, want (1.4 MiB)", got)
+		}
+
+		cases := []struct {
+			idx     int
+			format  string
+			wantCol string
+		}{
+			{1, config.SizeFormatSI, "1.5 MB"},
+			{2, config.SizeFormatJEDEC, "1.4 MB"},
+			{3, config.SizeFormatBytes, "1,500,000 B"},
+			{0, config.SizeFormatIEC, "1.4 MiB"},
+		}
+
+		s := w.newSettingsDialog()
+		defer s.dlg.Delete()
+		hasFree := waitUntil(func() bool { return w.hasFreeSpace }, 2*time.Second)
+		for _, tc := range cases {
+			s.sizeFormat.SetCurrentIndex(tc.idx)
+			if !s.apply() {
+				t.Errorf("apply() failed for format %q", tc.format)
+				return
+			}
+			if got, _ := model.Index(0, 1).Data().Value().(string); got != tc.wantCol {
+				t.Errorf("size column for %q = %q, want %q", tc.format, got, tc.wantCol)
+			}
+			if got := w.statusLeft.Text(); !strings.Contains(got, "("+tc.wantCol+")") {
+				t.Errorf("statusLeft for %q = %q, want (%s)", tc.format, got, tc.wantCol)
+			}
+			if hasFree {
+				wantFree := config.FormatSize(w.freeSpaceAvail, tc.format) + " free"
+				if got := w.statusRight.Text(); got != wantFree {
+					t.Errorf("statusRight for %q = %q, want %q", tc.format, got, wantFree)
+				}
+			}
+			saved, err := config.LoadFrom(cfgPath)
+			if err != nil || saved.View.SizeFormat != tc.format {
+				t.Errorf("saved size_format = %q (err=%v), want %q", saved.View.SizeFormat, err, tc.format)
+			}
+		}
+	})
+}
+
+func TestCancelNewFolderDialogKeepsWindowOpen(t *testing.T) {
+	root := makeFixtureDir(t)
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+		qutetest.Wait(40)
+
+		// Click Cancel once the modal New Folder dialog opens from the toolbar action signal.
+		timer := qtcore.NewQTimer(w.win)
+		timer.SetSingleShot(true)
+		timer.SetInterval(30)
+		timer.OnTimeout(func() {
+			top := qtwidgets.QApplicationActiveModalWidget()
+			if top == nil {
+				t.Errorf("no active modal widget found")
+				return
+			}
+			for _, obj := range top.Children() {
+				if box := qtwidgets.QDialogButtonBoxCast(obj); box != nil {
+					if cancelBtn := box.Button(qtwidgets.QDialogButtonBoxCancel); cancelBtn != nil {
+						qutetest.Click(cancelBtn)
+						return
+					}
+				}
+			}
+			t.Errorf("cancel button not found in modal dialog")
+		})
+		timer.Start()
+
+		w.acts["new"].Trigger()
+		qutetest.Wait(60)
+
+		if !w.win.Alive() || !w.win.IsVisible() {
+			t.Errorf("main window closed after cancelling New Folder dialog (alive=%v visible=%v)", w.win.Alive(), w.win.IsVisible())
+		}
+	})
+}

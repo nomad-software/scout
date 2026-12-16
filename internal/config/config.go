@@ -36,6 +36,7 @@ type WindowSettings struct {
 type ViewSettings struct {
 	ShowHidden      bool           `json:"show_hidden"`
 	ShowFolderSizes bool           `json:"show_folder_sizes"`
+	SizeFormat      string         `json:"size_format"`
 	DateFormat      string         `json:"date_format"`
 	SortColumn      string         `json:"sort_column"`
 	SortOrder       string         `json:"sort_order"`
@@ -55,6 +56,7 @@ func Default() Settings {
 		View: ViewSettings{
 			ShowHidden:      false,
 			ShowFolderSizes: false,
+			SizeFormat:      DefaultSizeFormat,
 			DateFormat:      DefaultDateFormat,
 			SortColumn:      "name",
 			SortOrder:       "asc",
@@ -163,6 +165,11 @@ func (s *Settings) normalize() {
 	}
 	if s.Window.SidebarWidth < MinSidebarWidth {
 		s.Window.SidebarWidth = def.Window.SidebarWidth
+	}
+	switch s.View.SizeFormat {
+	case SizeFormatIEC, SizeFormatSI, SizeFormatJEDEC, SizeFormatBytes:
+	default:
+		s.View.SizeFormat = def.View.SizeFormat
 	}
 	s.View.DateFormat = MigrateLegacyDateFormat(s.View.DateFormat)
 	if s.View.DateFormat == "" {
