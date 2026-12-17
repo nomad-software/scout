@@ -467,6 +467,9 @@ func TestKeyboardShortcutsSettingsTab(t *testing.T) {
 		if got := w.shortcuts["toggle_toolbar"].Key().ToString(); got != "Ctrl+T" {
 			t.Errorf("toggle_toolbar shortcut = %q, want %q", got, "Ctrl+T")
 		}
+		if !w.toolbar.IsVisible() {
+			t.Errorf("toolbar should be shown by default")
+		}
 		qutetest.Key(w.Tree().Widget(), qtcore.Key_T, qtcore.ControlModifier)
 		if !waitUntil(func() bool { return !w.toolbar.IsVisible() }, 2*time.Second) {
 			t.Errorf("Ctrl+T did not hide toolbar")

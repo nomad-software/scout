@@ -613,8 +613,8 @@ func TestTrailingColumnFixedAt35(t *testing.T) {
 		if got := tv.ColumnWidth(trailingIdx); got != config.DefaultTrailingWidth {
 			t.Errorf("trailing column width after resizing Size|Modified = %d, want %d", got, config.DefaultTrailingWidth)
 		}
-		// Rightmost data column (Modified) is Fixed on its right edge against trailing.
-		if mode := hdr.SectionResizeMode(2); mode != qtwidgets.QHeaderViewFixed {
+		// Rightmost data column (Permissions) is Fixed on its right edge against trailing.
+		if mode := hdr.SectionResizeMode(int(kiowidgets.KDirModelPermissions)); mode != qtwidgets.QHeaderViewFixed {
 			t.Errorf("rightmost data column resize mode = %v, want QHeaderViewFixed", mode)
 		}
 
@@ -911,8 +911,8 @@ func TestColumnsTabPermissionsAndAlignment(t *testing.T) {
 		modCol := int(kiowidgets.KDirModelModifiedTime)
 		permCol := int(kiowidgets.KDirModelPermissions)
 
-		// Permissions column is hidden by default; Name, Size, Modified are visible.
-		if tv.IsColumnHidden(nameCol) || tv.IsColumnHidden(sizeCol) || tv.IsColumnHidden(modCol) || !tv.IsColumnHidden(permCol) {
+		// Name, Size, Modified, and Permissions are all visible by default.
+		if tv.IsColumnHidden(nameCol) || tv.IsColumnHidden(sizeCol) || tv.IsColumnHidden(modCol) || tv.IsColumnHidden(permCol) {
 			t.Errorf("initial hidden state = (name:%v size:%v mod:%v perm:%v)",
 				tv.IsColumnHidden(nameCol), tv.IsColumnHidden(sizeCol), tv.IsColumnHidden(modCol), tv.IsColumnHidden(permCol))
 		}
@@ -932,8 +932,8 @@ func TestColumnsTabPermissionsAndAlignment(t *testing.T) {
 		if s.columns["modified"].align.value() != config.AlignLeft {
 			t.Errorf("default modified alignment = %q, want left", s.columns["modified"].align.value())
 		}
-		if s.columns["permissions"].shown.IsChecked() {
-			t.Errorf("permissions should be unchecked by default")
+		if !s.columns["permissions"].shown.IsChecked() {
+			t.Errorf("permissions should be checked by default")
 		}
 
 		// Enable Permissions, align Size left, Modified right, Permissions right.

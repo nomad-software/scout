@@ -68,7 +68,7 @@ All shortcuts can be changed or cleared in **Settings → Keyboard Shortcuts**:
 | New Empty File | *(none)* | Properties | `Alt+Return` |
 | Search | `Ctrl+F` | Show Hidden Files | `Ctrl+H` |
 | Show Toolbar | `Ctrl+T` | Settings | `Ctrl+,` |
-| Close | `Ctrl+Q` | | |
+| Close | `Ctrl+W` | | |
 
 ## Settings
 

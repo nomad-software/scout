@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	DefaultWindowWidth  = 1100
-	DefaultWindowHeight = 720
+	DefaultWindowWidth  = 1065
+	DefaultWindowHeight = 677
 	DefaultSidebarWidth = 220
 
 	MinWindowWidth       = 320
@@ -57,25 +57,25 @@ type CustomAction struct {
 // DefaultKeybindings maps every action that can have a keyboard shortcut to its
 // default shortcut in Qt's portable text format ("" leaves an action unbound).
 var DefaultKeybindings = map[string]string{
-	"back":          "Alt+Left",
-	"forward":       "Alt+Right",
-	"up":            "Alt+Up",
-	"edit_path":     "Ctrl+L",
-	"refresh":       "F5",
-	"new":           "Ctrl+Shift+N",
-	"new_file":      "",
-	"copy":          "Ctrl+C",
-	"cut":           "Ctrl+X",
-	"paste":         "Ctrl+V",
-	"rename":        "F2",
-	"trash":         "Del",
-	"undo":          "Ctrl+Z",
-	"properties":    "Alt+Return",
+	"back":           "Alt+Left",
+	"forward":        "Alt+Right",
+	"up":             "Alt+Up",
+	"edit_path":      "Ctrl+L",
+	"refresh":        "F5",
+	"new":            "Ctrl+Shift+N",
+	"new_file":       "",
+	"copy":           "Ctrl+C",
+	"cut":            "Ctrl+X",
+	"paste":          "Ctrl+V",
+	"rename":         "F2",
+	"trash":          "Del",
+	"undo":           "Ctrl+Z",
+	"properties":     "Alt+Return",
 	"search":         "Ctrl+F",
 	"toggle_hidden":  "Ctrl+H",
 	"toggle_toolbar": "Ctrl+T",
 	"settings":       "Ctrl+,",
-	"quit":           "Ctrl+Q",
+	"quit":           "Ctrl+W",
 }
 
 // Settings holds persistent user preferences stored in ~/.config/scout/settings.json.
@@ -155,12 +155,13 @@ func Default() Settings {
 			SortColumn:      "name",
 			SortOrder:       "asc",
 			FoldersFirst:    true,
-			Columns:         []string{"name", "size", "modified"},
+			Columns:         []string{"name", "size", "modified", "permissions"},
 			ColumnWidths: map[string]int{
-				"name":     420,
-				"size":     100,
-				"modified": 180,
-				"trailing": DefaultTrailingWidth,
+				"name":        408,
+				"size":        108,
+				"modified":    173,
+				"permissions": 120,
+				"trailing":    DefaultTrailingWidth,
 			},
 			ColumnAlignments: map[string]string{
 				"size":        AlignRight,
