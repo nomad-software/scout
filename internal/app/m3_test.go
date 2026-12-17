@@ -466,6 +466,12 @@ func TestKeyboardShortcutsSettingsTab(t *testing.T) {
 		s.dlg.Show()
 		qutetest.Wait(40)
 
+		if dlgIcon := s.dlg.WindowIcon(); dlgIcon.IsNull() {
+			t.Errorf("settings dialog window icon is null, want inherited Scout app icon")
+		} else {
+			dlgIcon.Delete()
+		}
+
 		if s.tabs.UsesScrollButtons() {
 			t.Errorf("settings tabs should not use scroll buttons")
 		}

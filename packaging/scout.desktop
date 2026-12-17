@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Scout
+GenericName=File Manager
+Comment=Keyboard-first file manager with an expandable tree list view
+Exec=scout %u
+Icon=scout
+Categories=System;FileTools;FileManager;
+Keywords=files;folders;directory;browser;filemanager;
+MimeType=inode/directory;
+Terminal=false
+StartupWMClass=scout

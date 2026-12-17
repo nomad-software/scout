@@ -5,11 +5,21 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/nomad-software/scout/internal/appicon"
 	"github.com/nomad-software/scout/internal/icons"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qtsvg"
 )
+
+// appIcon returns Scout's application icon from the embedded PNG.
+func appIcon() *qtgui.QIcon {
+	pixmap := qtgui.NewQPixmap()
+	defer pixmap.Delete()
+	pixmap.LoadFromData(appicon.PNG)
+	// The icon keeps a copy of the picture.
+	return qtgui.NewQIconWithPixmap(pixmap)
+}
 
 // toolbarIcon returns an SVG-backed QIcon drawn dynamically in the current Qt
 // palette colours (active text, disabled text, or highlighted text).

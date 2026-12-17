@@ -143,6 +143,7 @@ make test        # runs the full test suite (headless via qutetest)
 make race        # runs the tests with the Go race detector
 make vet         # runs go vet ./...
 make lint        # runs go vet, staticcheck, deadcode, and qute vet
+make icons       # regenerates internal/appicon/appicon.png from packaging/scout.svg
 make screenshot  # regenerates docs/screenshot.png
 make clean       # removes ./scout
 ```
@@ -161,10 +162,13 @@ make clean       # removes ./scout
 - `main.go` — entry point and CLI flags.
 - `internal/app` — main window, toolbar, Settings dialog, Batch Rename dialog,
   search results view, context menu, themes, and dynamic SVG icon engine.
+- `internal/appicon` — embedded 256×256 PNG application icon.
 - `internal/bridge` — Qt/KIO pointer helpers, URL normalization, local-path
   conversion, scheme filtering, and column mapping.
 - `internal/config` — JSON settings persistence, keybinding clash detection,
   and date/size formatters.
+- `internal/desktop` — self-installing XDG desktop entry (`scout.desktop`) and
+  application icon installer.
 - `internal/icons` — embedded monochrome SVG toolbar icons.
 - `internal/ops` — KIO file operations (copy/cut/paste, drag & drop, create,
   rename, batch rename, trash, undo, Open With, Properties, custom actions).
@@ -174,6 +178,8 @@ make clean       # removes ./scout
   substring matcher.
 - `internal/tree` — expandable `QTreeView` backed by `KDirModel` and
   `KDirSortFilterProxyModel`.
+- `packaging` — application icon source (`scout.svg`) and desktop entry
+  (`scout.desktop`).
 - `docs` — application screenshot (`docs/screenshot.png`).
 
 ## License

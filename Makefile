@@ -4,7 +4,7 @@ BINARY := scout
 # halves the size of the binary.
 LDFLAGS := -s -w
 
-.PHONY: build run install test race vet lint screenshot clean
+.PHONY: build run install test race vet lint icons screenshot clean
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o $(BINARY) .
@@ -34,6 +34,11 @@ lint:
 	staticcheck ./...
 	deadcode -test ./...
 	qute vet ./...
+
+# Draws the program's icon, internal/appicon/appicon.png, from
+# packaging/scout.svg. Run it again whenever the SVG changes.
+icons:
+	rsvg-convert -w 256 -h 256 packaging/scout.svg -o internal/appicon/appicon.png
 
 # Draws docs/screenshot.png from a real headless window using the system theme.
 screenshot:

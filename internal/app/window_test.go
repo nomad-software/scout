@@ -167,8 +167,18 @@ func TestToolbarAndPathBarLayout(t *testing.T) {
 		defer w.Delete()
 		w.Show()
 
-		if got := w.QMainWindow().WindowTitle(); got != "Files" {
-			t.Errorf("window title = %q, want %q", got, "Files")
+		if got := w.QMainWindow().WindowTitle(); got != "Scout" {
+			t.Errorf("window title = %q, want %q", got, "Scout")
+		}
+		if winIcon := w.QMainWindow().WindowIcon(); winIcon.IsNull() {
+			t.Errorf("main window icon is null, want Scout app icon")
+		} else {
+			winIcon.Delete()
+		}
+		if appIcon := qtgui.QGuiApplicationWindowIcon(); appIcon.IsNull() {
+			t.Errorf("application window icon is null, want Scout app icon")
+		} else {
+			appIcon.Delete()
 		}
 
 		// Verify toolbar buttons exist in notepad style (32x32, text under icon).

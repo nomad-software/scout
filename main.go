@@ -6,9 +6,13 @@ import (
 	"log"
 	"os"
 
-	"github.com/nomad-software/scout/internal/app"
 	"github.com/nomad-software/gokio"
 	"github.com/nomad-software/qute"
+	"github.com/nomad-software/qute/qtcore"
+	"github.com/nomad-software/qute/qtgui"
+	"github.com/nomad-software/scout/internal/app"
+	"github.com/nomad-software/scout/internal/appicon"
+	"github.com/nomad-software/scout/internal/desktop"
 )
 
 func main() {
@@ -27,6 +31,20 @@ func main() {
 	}
 
 	os.Exit(qute.Main(func() {
+		qtcore.QCoreApplicationSetApplicationName(desktop.Name)
+		// Under Wayland this is the name a window goes by, which a desktop
+		// matches to the desktop entry of that name for its icon and its
+		// place in the task bar.
+		qtgui.QGuiApplicationSetDesktopFileName(desktop.Name)
+
+		// Write or update the user's desktop entry and icon so Scout appears
+		// in desktop menus, docks, and folder-openers pointing at this binary.
+		if *shot == "" && os.Getenv("SCOUT_NO_DESKTOP_ENTRY") == "" {
+			if err := desktop.Install(appicon.PNG); err != nil {
+				fmt.Fprintln(os.Stderr, "scout: the desktop entry could not be written:", err)
+			}
+		}
+
 		gokio.Attach()
 
 		w := app.NewWindow(app.Options{

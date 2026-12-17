@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nomad-software/scout/internal/config"
+	"github.com/nomad-software/scout/internal/desktop"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtwidgets"
 )
@@ -525,7 +526,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		bindings, clashes := readKeys()
 		if len(clashes) > 0 {
 			s.tabs.SetCurrentWidget(keysPage)
-			qtwidgets.QMessageBoxWarning(dlg, "Files", "These shortcuts are used by more than one action:\n\n"+
+			qtwidgets.QMessageBoxWarning(dlg, desktop.DisplayName, "These shortcuts are used by more than one action:\n\n"+
 				strings.Join(clashes, "\n")+"\n\nChange or clear them, then try again.")
 			return false
 		}
@@ -580,7 +581,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		w.updateFreeSpaceLabel()
 
 		if err := w.SaveSettings(); err != nil {
-			qtwidgets.QMessageBoxWarning(dlg, "Files", "The settings could not be saved:\n"+err.Error())
+			qtwidgets.QMessageBoxWarning(dlg, desktop.DisplayName, "The settings could not be saved:\n"+err.Error())
 			return false
 		}
 		return true

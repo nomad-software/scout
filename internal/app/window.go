@@ -10,6 +10,7 @@ import (
 
 	"github.com/nomad-software/scout/internal/bridge"
 	"github.com/nomad-software/scout/internal/config"
+	"github.com/nomad-software/scout/internal/desktop"
 	"github.com/nomad-software/scout/internal/icons"
 	"github.com/nomad-software/scout/internal/ops"
 	"github.com/nomad-software/scout/internal/pathbar"
@@ -101,7 +102,12 @@ func NewWindow(opts Options) *MainWindow {
 
 	win := qtwidgets.NewQMainWindow(nil)
 	win.SetObjectName("scoutMainWindow")
-	win.SetWindowTitle("Files")
+	win.SetWindowTitle(desktop.DisplayName)
+	icon := appIcon()
+	win.SetWindowIcon(icon)
+	// Dialogs inherit their window icon from the application.
+	qtgui.QGuiApplicationSetWindowIcon(icon)
+	icon.Delete()
 	win.SetMinimumSize(config.MinWindowWidth, config.MinWindowHeight)
 
 	w := &MainWindow{
