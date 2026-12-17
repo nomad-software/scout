@@ -635,3 +635,165 @@ func TestDefaultCompressCustomAction(t *testing.T) {
 		}
 	})
 }
+
+func TestBatchRenameF2AndLivePreview(t *testing.T) {
+	root := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.MkdirAll(filepath.Join(root, "IMG_003"), 0o755))
+	must(os.WriteFile(filepath.Join(root, "IMG_001.txt"), []byte("one"), 0o644))
+	must(os.WriteFile(filepath.Join(root, "IMG_002.txt"), []byte("two"), 0o644))
+	must(os.WriteFile(filepath.Join(root, "notes.md"), []byte("notes"), 0o644))
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+		w.QMainWindow().ActivateWindow()
+
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 4 }, 5*time.Second) {
+			t.Errorf("expected 4 rows, got %d", w.Tree().RowCount())
+			return
+		}
+
+		tv := w.Tree().Widget()
+		model := tv.Model()
+		sel := tv.SelectionModel()
+		for row := 0; row < model.RowCount(); row++ {
+			sel.Select(model.Index(row, 0), qtcore.QItemSelectionModelSelect|qtcore.QItemSelectionModelRows)
+		}
+		qutetest.Wait(20)
+
+		selected := w.fileTree.SelectedItems()
+		if len(selected) != 4 {
+			t.Fatalf("selected count = %d, want 4", len(selected))
+		}
+
+		// Context menu should offer enabled "Batch Rename…" when multiple items are selected.
+		menu := w.buildContextMenu(selected)
+		foundBatch := false
+		for _, a := range menu.Actions() {
+			if strings.ReplaceAll(a.Text(), "&", "") == "Batch Rename…" && a.IsEnabled() {
+				foundBatch = true
+				break
+			}
+		}
+		menu.Delete()
+		if !foundBatch {
+			t.Errorf("multi-select context menu missing enabled 'Batch Rename…' action")
+		}
+
+		// Inspect live preview, validation, and capture groups directly in the dialog.
+		d := w.newBatchRenameDialog(selected)
+		if d.renameBtn.IsEnabled() {
+			t.Errorf("Rename button should be disabled when search is empty")
+		}
+
+		d.searchEdit.SetText("[unclosed")
+		if d.renameBtn.IsEnabled() || !strings.Contains(d.statusLabel.Text(), "Invalid regular expression") {
+			t.Errorf("invalid regex should disable Rename and report error (enabled=%v status=%q)", d.renameBtn.IsEnabled(), d.statusLabel.Text())
+		}
+
+		d.searchEdit.SetText(`^IMG_.*`)
+		d.replaceEdit.SetText("same")
+		if d.renameBtn.IsEnabled() || !strings.Contains(d.statusLabel.Text(), "conflict") {
+			t.Errorf("duplicate target should disable Rename and report conflict (enabled=%v status=%q)", d.renameBtn.IsEnabled(), d.statusLabel.Text())
+		}
+
+		d.searchEdit.SetText(`^IMG_(\d+)(\.txt)?$`)
+		d.replaceEdit.SetText(`photo_$1$2`)
+		if !d.renameBtn.IsEnabled() {
+			t.Errorf("Rename button should be enabled for valid regex with capture groups (status=%q)", d.statusLabel.Text())
+		}
+		gotPreview := map[string]string{}
+		for r := 0; r < d.previewTable.RowCount(); r++ {
+			gotPreview[d.previewTable.Item(r, 0).Text()] = d.previewTable.Item(r, 1).Text()
+		}
+		wantPreview := map[string]string{
+			"IMG_001.txt": "photo_001.txt",
+			"IMG_002.txt": "photo_002.txt",
+			"IMG_003":     "photo_003",
+			"notes.md":    "notes.md",
+		}
+		for k, want := range wantPreview {
+			if gotPreview[k] != want {
+				t.Errorf("preview[%q] = %q, want %q", k, gotPreview[k], want)
+			}
+		}
+		if shot := os.Getenv("FML_BATCH_RENAME_SHOT"); shot != "" {
+			d.dlg.Show()
+			qutetest.Wait(40)
+			_ = qute.SaveScreenshot(d.dlg, shot)
+			d.dlg.Hide()
+		}
+		d.cleanup()
+		d.dlg.Delete()
+
+		// Pressing F2 with multiple items selected opens the modal Batch Rename dialog and executes the renames.
+		var findChild func(obj *qtcore.QObject, name string) *qtcore.QObject
+		findChild = func(obj *qtcore.QObject, name string) *qtcore.QObject {
+			if obj.ObjectName() == name {
+				return obj
+			}
+			for _, ch := range obj.Children() {
+				if found := findChild(ch, name); found != nil {
+					return found
+				}
+			}
+			return nil
+		}
+
+		qutetest.WhenModal(t, func(m *qtwidgets.QWidget) {
+			if m.ObjectName() != "batchRenameDialog" {
+				t.Errorf("modal objectName = %q, want batchRenameDialog", m.ObjectName())
+				return
+			}
+			searchEd := qtwidgets.QLineEditCast(findChild(m.AsQObject(), "batchRenameSearch"))
+			replaceEd := qtwidgets.QLineEditCast(findChild(m.AsQObject(), "batchRenameReplace"))
+			confirmBtn := qtwidgets.QPushButtonCast(findChild(m.AsQObject(), "batchRenameConfirm"))
+			if searchEd == nil || replaceEd == nil || confirmBtn == nil {
+				t.Errorf("missing batch rename dialog controls")
+				return
+			}
+			searchEd.SetText(`^IMG_(\d+)(\.txt)?$`)
+			replaceEd.SetText(`photo_$1$2`)
+			qutetest.Click(confirmBtn)
+		})
+
+		w.QMainWindow().ActivateWindow()
+		tv.SetFocus()
+		qutetest.Wait(20)
+		qutetest.Key(tv, qtcore.Key_F2, 0)
+
+		if !waitUntil(func() bool {
+			for _, name := range []string{"photo_001.txt", "photo_002.txt", "photo_003", "notes.md"} {
+				if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+					return false
+				}
+			}
+			for _, old := range []string{"IMG_001.txt", "IMG_002.txt", "IMG_003"} {
+				if _, err := os.Stat(filepath.Join(root, old)); !os.IsNotExist(err) {
+					return false
+				}
+			}
+			return true
+		}, 5*time.Second) {
+			entries, _ := os.ReadDir(root)
+			names := make([]string, 0, len(entries))
+			for _, e := range entries {
+				names = append(names, e.Name())
+			}
+			t.Errorf("batch rename via F2 did not rename expected files; directory now has %v", names)
+		}
+	})
+}

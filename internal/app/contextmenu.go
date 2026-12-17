@@ -142,8 +142,12 @@ func (w *MainWindow) populateSelectionContextMenu(menu *qtwidgets.QMenu, items [
 
 	menu.AddSeparator()
 
-	renameAct := menu.AddActionText("Rename")
-	renameAct.SetEnabled(len(items) == 1)
+	renameLabel := "Rename"
+	if len(items) > 1 {
+		renameLabel = "Batch Rename…"
+	}
+	renameAct := menu.AddActionText(renameLabel)
+	renameAct.SetEnabled(len(items) >= 1)
 	renameAct.OnTriggered(func(bool) { w.RenameSelected() })
 
 	trashAct := menu.AddActionText("Move to Trash")

@@ -717,6 +717,7 @@ func (w *MainWindow) wireShortcuts() {
 
 	bindSearch("copy", w.CopySelected)
 	bindSearch("cut", w.CutSelected)
+	bindSearch("rename", func() { w.RenameSelected() })
 	bindSearch("trash", w.TrashSelected)
 	bindSearch("properties", w.ShowProperties)
 
@@ -822,8 +823,16 @@ func (w *MainWindow) TrashSelected() {
 	})
 }
 
-// RenameSelected opens inline rename on the single selected item.
+// RenameSelected opens inline rename when a single item is selected in the file
+// tree, or opens the Batch Rename dialog when multiple items are selected.
 func (w *MainWindow) RenameSelected() bool {
+	items := w.activeSelectedItems()
+	if len(items) > 1 {
+		return w.showBatchRename(items)
+	}
+	if w.searchActive {
+		return false
+	}
 	return w.fileTree.StartRename()
 }
 
