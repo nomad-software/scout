@@ -10,11 +10,6 @@ import (
 	"github.com/nomad-software/qute/qtwidgets"
 )
 
-const (
-	minDialogWidth  = 380
-	minDialogHeight = 260
-)
-
 type choice struct {
 	box    *qtwidgets.QComboBox
 	values []string
@@ -66,6 +61,7 @@ type settingsDialog struct {
 	dateFormatPreset *qtwidgets.QComboBox
 	dateFormatInput  *qtwidgets.QLineEdit
 	datePreview      *qtwidgets.QLabel
+	searchMaxDepth   *qtwidgets.QSpinBox
 	columnsTable     *qtwidgets.QTableWidget
 	columns          map[string]columnRow
 	actionsTable     *qtwidgets.QTableWidget
@@ -175,14 +171,10 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	s.dlg = dlg
 	dlg.SetObjectName("fmlSettingsDialog")
 	dlg.SetWindowTitle("Settings")
-	if cfg.Window.SettingsWidth >= minDialogWidth && cfg.Window.SettingsHeight >= minDialogHeight {
-		dlg.Resize(cfg.Window.SettingsWidth, cfg.Window.SettingsHeight)
-	} else {
-		dlg.Resize(520, 390)
-	}
 
 	root := qtwidgets.NewQVBoxLayout(dlg)
 	s.tabs = qtwidgets.NewQTabWidget(dlg)
+	s.tabs.SetUsesScrollButtons(false)
 
 	// ---- General tab
 	general := qtwidgets.NewQWidget(nil)
@@ -214,24 +206,8 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	s.sizeFormat = sizeFmt.box
 	vf.AddRowText("Size format:", sizeFmt.box)
 
-	sortCol := newChoice(
-		[]string{"Name", "Size", "Modified", "Permissions", "Type"},
-		[]string{"name", "size", "modified", "permissions", "type"},
-		cfg.View.SortColumn,
-	)
-	sortCol.box.SetObjectName("settingsSortColumn")
-	vf.AddRowText("Sort by:", sortCol.box)
-
-	sortOrder := newChoice(
-		[]string{"Ascending", "Descending"},
-		[]string{"asc", "desc"},
-		cfg.View.SortOrder,
-	)
-	sortOrder.box.SetObjectName("settingsSortOrder")
-	vf.AddRowText("Order:", sortOrder.box)
-
 	// ---- Date & Time section
-	_, df := settingsSection(gl, "Date & Time")
+	_, df := settingsSection(gl, "Date && Time")
 	presetBox := qtwidgets.NewQComboBox(nil)
 	presetBox.SetObjectName("settingsDatePreset")
 	customIdx := len(config.DateFormatOptions)
@@ -288,6 +264,16 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		presetBox.SetCurrentIndex(found)
 		syncingDate = false
 	})
+
+	// ---- Search section
+	_, sf := settingsSection(gl, "Search")
+	searchMaxDepth := qtwidgets.NewQSpinBox(nil)
+	searchMaxDepth.SetObjectName("settingsSearchMaxDepth")
+	searchMaxDepth.SetRange(config.MinSearchDepth, config.MaxSearchDepth)
+	searchMaxDepth.SetSuffix(" levels")
+	searchMaxDepth.SetValue(cfg.Search.MaxDepth)
+	s.searchMaxDepth = searchMaxDepth
+	sf.AddRowText("Max depth:", searchMaxDepth)
 
 	gl.AddStretch()
 
@@ -548,13 +534,14 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		if dfmt == "" {
 			dfmt = config.DefaultDateFormat
 		}
+		hiddenChanged := w.cfg.View.ShowHidden != showHidden.IsChecked()
+		depthChanged := w.cfg.Search.MaxDepth != searchMaxDepth.Value()
 		w.cfg.View.ShowHidden = showHidden.IsChecked()
 		w.cfg.View.ShowFolderSizes = showFolderSizes.IsChecked()
 		w.cfg.View.SizeFormat = sizeFmt.value()
 		w.cfg.View.DateFormat = dfmt
 		w.cfg.View.FoldersFirst = foldersFirst.IsChecked()
-		w.cfg.View.SortColumn = sortCol.value()
-		w.cfg.View.SortOrder = sortOrder.value()
+		w.cfg.Search.MaxDepth = searchMaxDepth.Value()
 
 		cols := []string{"name"}
 		aligns := make(map[string]string, 3)
@@ -578,7 +565,18 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 
 		w.applyShortcuts()
 		w.fileTree.ApplyViewPrefs(w.cfg.View)
-		w.updateStatus(w.fileTree.Status())
+		if w.searchView != nil {
+			w.searchView.ApplyViewPrefs(w.cfg.View)
+		}
+		if w.searchActive {
+			if depthChanged || hiddenChanged {
+				w.startRecursiveSearch()
+			} else {
+				w.updateSearchStatus()
+			}
+		} else {
+			w.updateStatus(w.fileTree.Status())
+		}
 		w.updateFreeSpaceLabel()
 
 		if err := w.SaveSettings(); err != nil {
@@ -613,6 +611,10 @@ func (w *MainWindow) shortcutsTab(s *settingsDialog) (page *qtwidgets.QWidget, r
 
 	scroll := qtwidgets.NewQScrollArea(page)
 	scroll.SetWidgetResizable(true)
+	// Prevent the 18-row shortcut list from inflating the dialog height beyond the other tabs.
+	scroll.OverrideSizeHint(func(func() qtcore.QSize) qtcore.QSize {
+		return qtcore.QSize{Width: 320, Height: 200}
+	})
 	inner := qtwidgets.NewQWidget(nil)
 	form := qtwidgets.NewQFormLayout(inner)
 	s.shortcutEdits = make(map[string]*qtwidgets.QKeySequenceEdit, len(shortcutSpecs))
@@ -682,12 +684,6 @@ func (w *MainWindow) showSettings() {
 	s := w.newSettingsDialog()
 	s.dlg.Exec()
 	if s.dlg.Alive() {
-		width, height := s.dlg.Width(), s.dlg.Height()
-		if width >= minDialogWidth && height >= minDialogHeight {
-			w.cfg.Window.SettingsWidth = width
-			w.cfg.Window.SettingsHeight = height
-			_ = w.SaveSettings()
-		}
 		s.dlg.DeleteLater()
 	}
 	if w.fileTree != nil && w.fileTree.Widget().Alive() {

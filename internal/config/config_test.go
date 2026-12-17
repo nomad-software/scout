@@ -24,6 +24,9 @@ func TestLoadFromMissingReturnsDefaults(t *testing.T) {
 	if cfg.UI != def.UI {
 		t.Errorf("ui = %+v, want %+v", cfg.UI, def.UI)
 	}
+	if cfg.Search != def.Search || cfg.Search.MaxDepth != DefaultSearchDepth {
+		t.Errorf("search = %+v, want default MaxDepth=%d", cfg.Search, DefaultSearchDepth)
+	}
 	if len(cfg.CustomActions) != 1 || cfg.CustomActions[0].Name != "Compress to ZIP" || cfg.CustomActions[0].Target != CustomActionAll {
 		t.Errorf("default custom_actions = %+v, want Compress to ZIP default", cfg.CustomActions)
 	}
@@ -45,6 +48,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	want.View.ColumnAlignments["modified"] = AlignRight
 	want.View.ColumnAlignments["permissions"] = AlignRight
 	want.UI.Theme = ThemeDark
+	want.Search.MaxDepth = 8
 	want.CustomActions = []CustomAction{
 		{Name: "Open in VS Code", Command: "code", Target: CustomActionAll},
 		{Name: "Count Lines", Command: "wc -l %F", Target: CustomActionFiles},
@@ -75,6 +79,9 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	if got.UI != want.UI {
 		t.Errorf("ui = %+v, want %+v", got.UI, want.UI)
 	}
+	if got.Search != want.Search {
+		t.Errorf("search = %+v, want %+v", got.Search, want.Search)
+	}
 	if len(got.CustomActions) != 2 || got.CustomActions[0] != want.CustomActions[0] || got.CustomActions[1] != want.CustomActions[1] {
 		t.Errorf("custom_actions = %+v, want %+v", got.CustomActions, want.CustomActions)
 	}
@@ -82,7 +89,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 
 func TestNormalizeClampsInvalidValues(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	if err := os.WriteFile(path, []byte(`{"window":{"width":10,"height":0,"sidebar_width":-5},"view":{"size_format":"bogus","sort_column":"bogus","sort_order":"sideways","columns":["size","bogus","size"],"column_alignments":{"size":"center","modified":"up","permissions":"nope"}},"ui":{"theme":"neon"},"custom_actions":[{"name":"","command":"echo hi"},{"name":" Run ","command":" echo ","target":"bogus"}]}`), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(`{"window":{"width":10,"height":0,"sidebar_width":-5},"view":{"size_format":"bogus","sort_column":"bogus","sort_order":"sideways","columns":["size","bogus","size"],"column_alignments":{"size":"center","modified":"up","permissions":"nope"}},"ui":{"theme":"neon"},"search":{"max_depth":999},"custom_actions":[{"name":"","command":"echo hi"},{"name":" Run ","command":" echo ","target":"bogus"}]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	got, err := LoadFrom(path)
@@ -112,6 +119,9 @@ func TestNormalizeClampsInvalidValues(t *testing.T) {
 	}
 	if got.UI.Theme != def.UI.Theme {
 		t.Errorf("ui.theme = %q, want default %q", got.UI.Theme, def.UI.Theme)
+	}
+	if got.Search.MaxDepth != MaxSearchDepth {
+		t.Errorf("search.max_depth = %d, want clamped %d", got.Search.MaxDepth, MaxSearchDepth)
 	}
 	if len(got.CustomActions) != 1 || got.CustomActions[0] != (CustomAction{Name: "Run", Command: "echo", Target: CustomActionAll}) {
 		t.Errorf("custom_actions = %+v, want single normalized Run action", got.CustomActions)

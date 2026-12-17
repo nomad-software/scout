@@ -10,6 +10,7 @@ import (
 	"github.com/nomad-software/fml/internal/bridge"
 	"github.com/nomad-software/fml/internal/config"
 	"github.com/nomad-software/gokio/kiowidgets"
+	"github.com/nomad-software/qute"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qutetest"
@@ -18,6 +19,14 @@ import (
 
 func TestRecursiveFilterBarAndKeyboardFlow(t *testing.T) {
 	root := makeFixtureDir(t)
+	// Add a file 6 levels deep to verify the default 5-level depth limit and its setting.
+	deep6Dir := filepath.Join(root, "l1", "l2", "l3", "l4", "l5")
+	if err := os.MkdirAll(deep6Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deep6Dir, "level6_only.txt"), []byte("deep6"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	cfgPath := filepath.Join(t.TempDir(), "settings.json")
 
 	qutetest.Run(t, func() {
@@ -31,29 +40,15 @@ func TestRecursiveFilterBarAndKeyboardFlow(t *testing.T) {
 		w.Show()
 		w.QMainWindow().ActivateWindow()
 
-		if !waitUntil(func() bool { return w.Tree().RowCount() == 3 }, 5*time.Second) {
-			t.Errorf("expected 3 top-level rows, got %d", w.Tree().RowCount())
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 4 }, 5*time.Second) {
+			t.Errorf("expected 4 top-level rows, got %d", w.Tree().RowCount())
 			return
 		}
 
 		tv := w.Tree().Widget()
-		model := tv.Model()
+		sv := w.searchView.Widget()
 
-		// Expand alpha/ and alpha/nested/ so deep.txt is loaded in the tree.
-		alphaIdx := model.Index(0, 0)
-		tv.Expand(alphaIdx)
-		if !waitUntil(func() bool { return model.RowCountFull(alphaIdx) == 2 }, 5*time.Second) {
-			t.Errorf("expected 2 rows under alpha, got %d", model.RowCountFull(alphaIdx))
-			return
-		}
-		nestedIdx := model.IndexFull(0, 0, alphaIdx)
-		tv.Expand(nestedIdx)
-		if !waitUntil(func() bool { return model.RowCountFull(nestedIdx) == 1 }, 5*time.Second) {
-			t.Errorf("expected 1 row under alpha/nested, got %d", model.RowCountFull(nestedIdx))
-			return
-		}
-
-		// Ctrl+F toggles the filter bar open and focuses the filter input.
+		// Ctrl+F opens the search bar and focuses the search input without expanding any folders.
 		tv.SetFocus()
 		qutetest.Key(tv, qtcore.Key_F, qtcore.ControlModifier)
 		if !waitUntil(func() bool { return w.searchBar.IsVisible() }, 2*time.Second) {
@@ -61,43 +56,65 @@ func TestRecursiveFilterBarAndKeyboardFlow(t *testing.T) {
 			return
 		}
 
-		// Filter for a file nested two levels deep ("deep") and verify recursive filtering.
+		// Substring search ("deep") finds unexpanded alpha/nested/deep.txt recursively.
 		w.searchInput.SetText("deep")
 		if !waitUntil(func() bool {
-			if model.RowCount() != 1 {
-				return false
-			}
-			a := model.Index(0, 0)
-			if model.RowCountFull(a) != 1 {
-				return false
-			}
-			n := model.IndexFull(0, 0, a)
-			return model.RowCountFull(n) == 1
-		}, 2*time.Second) {
-			t.Errorf("recursive filter failed for 'deep': top=%d", model.RowCount())
+			return w.searchActive && w.searchProg.Done && w.searchView.RowCount() == 1
+		}, 3*time.Second) {
+			t.Errorf("recursive substring search failed for 'deep': active=%v done=%v rows=%d",
+				w.searchActive, w.searchProg.Done, w.searchView.RowCount())
 			return
 		}
-		a := model.Index(0, 0)
-		n := model.IndexFull(0, 0, a)
-		d := model.IndexFull(0, 0, n)
-		if got, _ := d.Data().Value().(string); got != "deep.txt" {
-			t.Errorf("filtered nested item = %q, want %q", got, "deep.txt")
+		res, ok := w.searchView.ResultAt(0)
+		if !ok || res.Name != "deep.txt" || res.RelDir != "alpha/nested" {
+			t.Errorf("substring search result = %+v (ok=%v), want deep.txt in alpha/nested", res, ok)
 		}
 
-		// Pressing Down in searchInput focuses the tree and selects row 0.
+		// Default max depth (5) excludes level6_only.txt at depth 6.
+		w.searchInput.SetText("level6_only")
+		if !waitUntil(func() bool { return w.searchActive && w.searchProg.Done }, 3*time.Second) {
+			t.Errorf("search for level6_only did not finish")
+			return
+		}
+		if w.searchView.RowCount() != 0 {
+			t.Errorf("expected 0 results for depth-6 file with default MaxDepth=5, got %d", w.searchView.RowCount())
+		}
+
+		// Increasing Max depth to 6 in Settings immediately re-runs the active search and finds it.
+		s := w.newSettingsDialog()
+		defer s.dlg.Delete()
+		if got := s.searchMaxDepth.Value(); got != config.DefaultSearchDepth {
+			t.Errorf("settings search max depth = %d, want %d", got, config.DefaultSearchDepth)
+		}
+		s.searchMaxDepth.SetValue(6)
+		if !s.apply() {
+			t.Fatalf("settings apply() failed for search max depth")
+		}
+		if !waitUntil(func() bool {
+			return w.searchActive && w.searchProg.Done && w.searchView.RowCount() == 1
+		}, 3*time.Second) {
+			t.Errorf("expected depth-6 file after setting MaxDepth=6, got rows=%d", w.searchView.RowCount())
+			return
+		}
+		if saved, err := config.LoadFrom(cfgPath); err != nil || saved.Search.MaxDepth != 6 {
+			t.Errorf("saved search.max_depth = %d (err=%v), want 6", saved.Search.MaxDepth, err)
+		}
+
+		// Pressing Down in searchInput focuses the search results view and selects row 0.
 		w.searchInput.SetFocus()
 		qutetest.Key(w.searchInput, qtcore.Key_Down, 0)
-		if !waitUntil(func() bool { return tv.HasFocus() }, 2*time.Second) {
-			t.Errorf("Down in searchInput did not move focus to file tree")
+		if !waitUntil(func() bool { return sv.HasFocus() }, 2*time.Second) {
+			t.Errorf("Down in searchInput did not move focus to search results view")
 		}
-		if cur := tv.CurrentIndex(); cur == nil || !cur.IsValid() || cur.Row() != 0 {
-			t.Errorf("Down in searchInput did not select row 0")
+		if cur := sv.CurrentIndex(); cur == nil || !cur.IsValid() || cur.Row() != 0 {
+			t.Errorf("Down in searchInput did not select row 0 in search results")
 		}
 
-		// Pressing Escape in the tree closes the active filter bar and restores all rows.
-		qutetest.Key(tv, qtcore.Key_Escape, 0)
-		if !waitUntil(func() bool { return !w.searchBar.IsVisible() && w.Tree().RowCount() == 3 }, 2*time.Second) {
-			t.Errorf("Escape in tree did not close search bar (visible=%v, rows=%d)", w.searchBar.IsVisible(), w.Tree().RowCount())
+		// Pressing Escape in the search results view closes search and returns focus to file tree.
+		qutetest.Key(sv, qtcore.Key_Escape, 0)
+		if !waitUntil(func() bool { return !w.searchBar.IsVisible() && !w.searchActive && tv.HasFocus() }, 2*time.Second) {
+			t.Errorf("Escape in search results did not close search bar (visible=%v active=%v treeFocus=%v)",
+				w.searchBar.IsVisible(), w.searchActive, tv.HasFocus())
 			return
 		}
 
@@ -446,6 +463,22 @@ func TestKeyboardShortcutsSettingsTab(t *testing.T) {
 
 		s := w.newSettingsDialog()
 		defer s.dlg.Delete()
+		s.dlg.Show()
+		qutetest.Wait(40)
+
+		if s.tabs.UsesScrollButtons() {
+			t.Errorf("settings tabs should not use scroll buttons")
+		}
+		tabBarW := s.tabs.TabBar().SizeHint().Width
+		if s.tabs.Width() < tabBarW {
+			t.Errorf("settings tabs width %d < tab bar sizeHint width %d (tabs clipped)", s.tabs.Width(), tabBarW)
+		}
+		if h := s.dlg.Height(); h > 520 {
+			t.Errorf("settings dialog height = %d, want compact fit (<= 520)", h)
+		}
+		if shot := os.Getenv("FML_SETTINGS_SHOT"); shot != "" {
+			_ = qute.SaveScreenshot(s.dlg, shot)
+		}
 
 		if s.tabs.Count() != 5 || s.tabs.TabText(3) != "User interface" || s.tabs.TabText(4) != "Keyboard Shortcuts" {
 			t.Fatalf("unexpected tabs: count=%d tab3=%q tab4=%q", s.tabs.Count(), s.tabs.TabText(3), s.tabs.TabText(4))

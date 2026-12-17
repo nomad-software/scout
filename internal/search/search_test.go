@@ -1,0 +1,139 @@
+package search
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestSubstringMatchAndRanking(t *testing.T) {
+	// Case-insensitive substring match on basename.
+	if _, ok := Match("DEEP", "deep.txt", "alpha/nested/deep.txt"); !ok {
+		t.Fatalf("expected substring match for 'DEEP' on deep.txt")
+	}
+	// Substring match across relative path.
+	if _, ok := Match("nested/deep", "deep.txt", "alpha/nested/deep.txt"); !ok {
+		t.Fatalf("expected substring match for 'nested/deep' on alpha/nested/deep.txt")
+	}
+	// Non-contiguous fuzzy subsequence must NOT match in substring mode.
+	if _, ok := Match("dpt", "deep.txt", "alpha/nested/deep.txt"); ok {
+		t.Fatalf("unexpected match for non-contiguous 'dpt'")
+	}
+
+	// Exact/prefix basename match must outrank mid-name or parent-path substring match.
+	sExact, ok1 := Match("main.go", "main.go", "cmd/fml/main.go")
+	sPrefix, ok2 := Match("main", "main.go", "cmd/fml/main.go")
+	sMiddle, ok3 := Match("main", "domain.go", "cmd/fml/domain.go")
+	sPath, ok4 := Match("main", "readme.md", "main/readme.md")
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		t.Fatalf("expected all to match (%v %v %v %v)", ok1, ok2, ok3, ok4)
+	}
+	if !(sExact > sPrefix && sPrefix > sMiddle && sMiddle > sPath) {
+		t.Errorf("unexpected ranking: exact=%d prefix=%d middle=%d path=%d", sExact, sPrefix, sMiddle, sPath)
+	}
+}
+
+func TestWalkRespectsMaxDepthAndHidden(t *testing.T) {
+	root := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Create files at depths 1..6:
+	// depth 1: item1.txt
+	// depth 2: l1/item2.txt
+	// depth 3: l1/l2/item3.txt
+	// depth 4: l1/l2/l3/item4.txt
+	// depth 5: l1/l2/l3/l4/item5.txt
+	// depth 6: l1/l2/l3/l4/l5/item6.txt
+	// hidden:  .secret/item_hidden.txt
+	must(os.MkdirAll(filepath.Join(root, "l1", "l2", "l3", "l4", "l5"), 0o755))
+	must(os.MkdirAll(filepath.Join(root, ".secret"), 0o755))
+	files := []string{
+		filepath.Join(root, "item1.txt"),
+		filepath.Join(root, "l1", "item2.txt"),
+		filepath.Join(root, "l1", "l2", "item3.txt"),
+		filepath.Join(root, "l1", "l2", "l3", "item4.txt"),
+		filepath.Join(root, "l1", "l2", "l3", "l4", "item5.txt"),
+		filepath.Join(root, "l1", "l2", "l3", "l4", "l5", "item6.txt"),
+		filepath.Join(root, ".secret", "item_hidden.txt"),
+	}
+	for _, f := range files {
+		must(os.WriteFile(f, []byte("x"), 0o644))
+	}
+
+	// Default MaxDepth=5 finds item1..item5, excludes item6 (depth 6) and hidden files.
+	p := Walk(context.Background(), Options{
+		RootDir:    root,
+		Query:      "item",
+		ShowHidden: false,
+		MaxDepth:   5,
+	}, nil)
+	if !p.Done {
+		t.Fatalf("expected Done=true")
+	}
+	gotNames := map[string]bool{}
+	for _, r := range p.Results {
+		gotNames[r.Name] = true
+	}
+	for _, want := range []string{"item1.txt", "item2.txt", "item3.txt", "item4.txt", "item5.txt"} {
+		if !gotNames[want] {
+			t.Errorf("missing %q in MaxDepth=5 results: %+v", want, gotNames)
+		}
+	}
+	if gotNames["item6.txt"] {
+		t.Errorf("item6.txt at depth 6 should be excluded when MaxDepth=5")
+	}
+	if gotNames["item_hidden.txt"] {
+		t.Errorf("item_hidden.txt should be excluded when ShowHidden=false")
+	}
+
+	// MaxDepth=6 with ShowHidden=true finds both item6.txt and item_hidden.txt.
+	pAll := Walk(context.Background(), Options{
+		RootDir:    root,
+		Query:      "item",
+		ShowHidden: true,
+		MaxDepth:   6,
+	}, nil)
+	gotAll := map[string]bool{}
+	for _, r := range pAll.Results {
+		gotAll[r.Name] = true
+	}
+	if !gotAll["item6.txt"] || !gotAll["item_hidden.txt"] {
+		t.Errorf("expected item6.txt and item_hidden.txt with MaxDepth=6 & ShowHidden=true, got %+v", gotAll)
+	}
+
+	// MaxDepth=2 finds only item1.txt and item2.txt (not item3.txt).
+	pShallow := Walk(context.Background(), Options{
+		RootDir:  root,
+		Query:    "item",
+		MaxDepth: 2,
+	}, nil)
+	gotShallow := map[string]bool{}
+	for _, r := range pShallow.Results {
+		gotShallow[r.Name] = true
+	}
+	if !gotShallow["item1.txt"] || !gotShallow["item2.txt"] || gotShallow["item3.txt"] {
+		t.Errorf("MaxDepth=2 results = %+v, want only item1.txt and item2.txt", gotShallow)
+	}
+}
+
+func TestWalkCancellation(t *testing.T) {
+	root := t.TempDir()
+	_ = os.WriteFile(filepath.Join(root, "alpha.txt"), []byte("a"), 0o644)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	p := Walk(ctx, Options{
+		RootDir:  root,
+		Query:    "alpha",
+		MaxDepth: 5,
+	}, nil)
+	if p.Done {
+		t.Errorf("cancelled walk should return Done=false")
+	}
+}

@@ -5,6 +5,7 @@ import (
 
 	"github.com/nomad-software/fml/internal/config"
 	"github.com/nomad-software/fml/internal/ops"
+	"github.com/nomad-software/fml/internal/search"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiowidgets"
 	"github.com/nomad-software/qute/qtcore"
@@ -20,6 +21,50 @@ func (w *MainWindow) showContextMenu(globalPos qtcore.QPoint, clicked *kiocore.K
 	menu := w.buildContextMenu(items)
 	defer menu.DeleteLater()
 	menu.ExecAt(globalPos)
+}
+
+func (w *MainWindow) showSearchContextMenu(globalPos qtcore.QPoint, clicked *search.Result) {
+	if clicked == nil {
+		return
+	}
+	items := w.searchView.SelectedKFileItems()
+	if len(items) == 0 {
+		if it := kiocore.NewKFileItemWithUrl(clicked.URL); it != nil && !it.IsNull() {
+			items = []*kiocore.KFileItem{it}
+		}
+	}
+	if len(items) == 0 {
+		return
+	}
+	menu := w.buildSearchContextMenu(items, *clicked)
+	defer menu.DeleteLater()
+	menu.ExecAt(globalPos)
+}
+
+func (w *MainWindow) buildSearchContextMenu(items []*kiocore.KFileItem, clicked search.Result) *qtwidgets.QMenu {
+	menu := qtwidgets.NewQMenu(w.win)
+	menu.SetObjectName("searchResultsContextMenu")
+
+	parentURL := kiocore.UpUrl(clicked.URL)
+	if parentURL != "" {
+		openFolder := menu.AddActionText("Open Containing Folder")
+		openFolder.OnTriggered(func(bool) {
+			w.closeSearch()
+			w.Navigate(parentURL)
+			w.fileTree.Widget().SetFocus()
+		})
+		menu.AddSeparator()
+	}
+
+	w.populateSelectionContextMenu(menu, items)
+	// Inline rename operates on the tree view, so disable Rename inside flat search results.
+	for _, act := range menu.Actions() {
+		if act.Text() == "Rename" {
+			act.SetEnabled(false)
+		}
+	}
+	ensureSubmenuSpacing(menu)
+	return menu
 }
 
 func (w *MainWindow) buildContextMenu(items []*kiocore.KFileItem) *qtwidgets.QMenu {

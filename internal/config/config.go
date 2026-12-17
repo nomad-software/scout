@@ -20,6 +20,10 @@ const (
 	MinWindowHeight      = 240
 	MinSidebarWidth      = 120
 	DefaultTrailingWidth = 35
+
+	DefaultSearchDepth = 5
+	MinSearchDepth     = 1
+	MaxSearchDepth     = 50
 )
 
 // Theme values stored in settings.json under ui.theme.
@@ -78,8 +82,14 @@ type Settings struct {
 	Window        WindowSettings    `json:"window"`
 	View          ViewSettings      `json:"view"`
 	UI            UISettings        `json:"ui"`
+	Search        SearchSettings    `json:"search"`
 	CustomActions []CustomAction    `json:"custom_actions"`
 	Keybindings   map[string]string `json:"keybindings"`
+}
+
+// SearchSettings stores recursive search preferences.
+type SearchSettings struct {
+	MaxDepth int `json:"max_depth"`
 }
 
 // UISettings stores user interface preferences.
@@ -89,11 +99,9 @@ type UISettings struct {
 
 // WindowSettings stores main window geometry and layout sizes.
 type WindowSettings struct {
-	Width          int `json:"width"`
-	Height         int `json:"height"`
-	SidebarWidth   int `json:"sidebar_width"`
-	SettingsWidth  int `json:"settings_width,omitempty"`
-	SettingsHeight int `json:"settings_height,omitempty"`
+	Width        int `json:"width"`
+	Height       int `json:"height"`
+	SidebarWidth int `json:"sidebar_width"`
 }
 
 // ViewSettings stores list view preferences.
@@ -160,6 +168,9 @@ func Default() Settings {
 		},
 		UI: UISettings{
 			Theme: ThemeSystem,
+		},
+		Search: SearchSettings{
+			MaxDepth: DefaultSearchDepth,
 		},
 		CustomActions: []CustomAction{
 			{
@@ -326,6 +337,15 @@ func (s *Settings) normalize() {
 	case ThemeSystem, ThemeLight, ThemeDark:
 	default:
 		s.UI.Theme = def.UI.Theme
+	}
+	if s.Search.MaxDepth <= 0 {
+		s.Search.MaxDepth = def.Search.MaxDepth
+	}
+	if s.Search.MaxDepth < MinSearchDepth {
+		s.Search.MaxDepth = MinSearchDepth
+	}
+	if s.Search.MaxDepth > MaxSearchDepth {
+		s.Search.MaxDepth = MaxSearchDepth
 	}
 	if s.CustomActions == nil {
 		s.CustomActions = []CustomAction{}

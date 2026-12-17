@@ -447,18 +447,18 @@ func TestSearchBarAndSettingsDialog(t *testing.T) {
 			return
 		}
 
-		// Search button toggles the inline filter bar and filters rows.
+		// Search button toggles the inline search bar and finds matching files recursively.
 		w.runAction("search")
 		if !w.searchBar.IsVisible() {
 			t.Errorf("search bar should be visible after search action")
 		}
 		w.searchInput.SetText("readme")
-		if !waitUntil(func() bool { return w.Tree().RowCount() == 1 }, 2*time.Second) {
-			t.Errorf("expected 1 filtered row for 'readme', got %d", w.Tree().RowCount())
+		if !waitUntil(func() bool { return w.searchActive && w.searchProg.Done && w.searchView.RowCount() == 1 }, 2*time.Second) {
+			t.Errorf("expected 1 search result for 'readme', got active=%v done=%v rows=%d", w.searchActive, w.searchProg.Done, w.searchView.RowCount())
 		}
 		w.closeSearch()
-		if !waitUntil(func() bool { return w.Tree().RowCount() == 3 }, 2*time.Second) {
-			t.Errorf("expected 3 rows after closing search, got %d", w.Tree().RowCount())
+		if !waitUntil(func() bool { return !w.searchActive && w.Tree().RowCount() == 3 }, 2*time.Second) {
+			t.Errorf("expected file tree with 3 rows after closing search, got active=%v rows=%d", w.searchActive, w.Tree().RowCount())
 		}
 
 		// Settings dialog toggles hidden files, folder sizes, and custom 12h date format, and persists to JSON.

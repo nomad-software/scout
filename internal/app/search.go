@@ -1,0 +1,466 @@
+package app
+
+import (
+	"fmt"
+	"net/url"
+	"strings"
+
+	"github.com/nomad-software/fml/internal/config"
+	"github.com/nomad-software/fml/internal/search"
+	"github.com/nomad-software/gokio/kiocore"
+	"github.com/nomad-software/qute/qtcore"
+	"github.com/nomad-software/qute/qtgui"
+	"github.com/nomad-software/qute/qtwidgets"
+)
+
+const (
+	searchColName = iota
+	searchColLocation
+	searchColSize
+	searchColModified
+	searchColCount
+)
+
+type searchResultsModel struct {
+	qtcore.QAbstractTableModelBase
+	results    []search.Result
+	prefs      config.ViewSettings
+	mimeDB     *qtcore.QMimeDatabase
+	iconCache  map[string]*qtgui.QIcon
+	folderIcon *qtgui.QIcon
+	fileIcon   *qtgui.QIcon
+}
+
+func newSearchResultsModel(parent qtcore.QObjectLike, prefs config.ViewSettings) *searchResultsModel {
+	m := &searchResultsModel{
+		prefs:     prefs,
+		mimeDB:    qtcore.NewQMimeDatabase(),
+		iconCache: make(map[string]*qtgui.QIcon),
+	}
+	qtcore.NewQAbstractTableModelWith(m, parent)
+	return m
+}
+
+func (m *searchResultsModel) setResults(results []search.Result) {
+	m.BeginResetModel()
+	m.results = results
+	m.EndResetModel()
+}
+
+func (m *searchResultsModel) applyPrefs(prefs config.ViewSettings) {
+	m.prefs = prefs
+	if len(m.results) > 0 {
+		tl := m.Index(0, 0)
+		br := m.Index(len(m.results)-1, searchColCount-1)
+		m.EmitDataChanged(tl, br)
+	}
+	m.EmitHeaderDataChanged(qtcore.Horizontal, 0, searchColCount-1)
+}
+
+func (m *searchResultsModel) RowCount(parent *qtcore.QModelIndex) int {
+	if parent != nil && parent.IsValid() {
+		return 0
+	}
+	return len(m.results)
+}
+
+func (m *searchResultsModel) ColumnCount(parent *qtcore.QModelIndex) int {
+	if parent != nil && parent.IsValid() {
+		return 0
+	}
+	return searchColCount
+}
+
+func (m *searchResultsModel) alignmentForCol(col int) qtcore.Alignment {
+	switch col {
+	case searchColSize:
+		if m.prefs.ColumnAlignment("size") == config.AlignRight {
+			return qtcore.AlignRight | qtcore.AlignVCenter
+		}
+	case searchColModified:
+		if m.prefs.ColumnAlignment("modified") == config.AlignRight {
+			return qtcore.AlignRight | qtcore.AlignVCenter
+		}
+	}
+	return qtcore.AlignLeft | qtcore.AlignVCenter
+}
+
+func (m *searchResultsModel) HeaderData(section int, orientation qtcore.Orientations, role int) *qtcore.QVariant {
+	if qtcore.ItemDataRole(role) == qtcore.ToolTipRole {
+		return qtcore.NewQVariant()
+	}
+	if orientation == qtcore.Horizontal {
+		switch qtcore.ItemDataRole(role) {
+		case qtcore.DisplayRole:
+			switch section {
+			case searchColName:
+				return qtcore.NewQVariantOf("Name")
+			case searchColLocation:
+				return qtcore.NewQVariantOf("Location")
+			case searchColSize:
+				return qtcore.NewQVariantOf("Size")
+			case searchColModified:
+				return qtcore.NewQVariantOf("Modified")
+			}
+		case qtcore.TextAlignmentRole:
+			return qtcore.NewQVariantOf(int(m.alignmentForCol(section)))
+		}
+	}
+	return m.Super().HeaderData(section, orientation, role)
+}
+
+func (m *searchResultsModel) iconForResult(r search.Result) *qtgui.QIcon {
+	if r.IsDir {
+		if m.folderIcon == nil {
+			ic := qtgui.QIconFromTheme("inode-directory")
+			if ic.IsNull() {
+				ic.Delete()
+				ic = qtgui.QIconFromTheme("folder")
+			}
+			m.folderIcon = ic
+		}
+		return m.folderIcon
+	}
+	mt := m.mimeDB.MimeTypeForFileFull(r.Name, qtcore.QMimeDatabaseMatchExtension)
+	iconName := mt.IconName()
+	genericName := mt.GenericIconName()
+	mt.Delete()
+
+	for _, name := range []string{iconName, genericName} {
+		if name == "" {
+			continue
+		}
+		if cached, ok := m.iconCache[name]; ok {
+			if cached != nil {
+				return cached
+			}
+			continue
+		}
+		ic := qtgui.QIconFromTheme(name)
+		if !ic.IsNull() {
+			m.iconCache[name] = ic
+			return ic
+		}
+		ic.Delete()
+		m.iconCache[name] = nil
+	}
+	if m.fileIcon == nil {
+		ic := qtgui.QIconFromTheme("text-x-generic")
+		if ic.IsNull() {
+			ic.Delete()
+			ic = qtgui.QIconFromTheme("application-octet-stream")
+		}
+		m.fileIcon = ic
+	}
+	return m.fileIcon
+}
+
+func (m *searchResultsModel) Data(idx *qtcore.QModelIndex, role int) *qtcore.QVariant {
+	if qtcore.ItemDataRole(role) == qtcore.ToolTipRole {
+		return qtcore.NewQVariant()
+	}
+	if idx == nil || !idx.IsValid() {
+		return qtcore.NewQVariant()
+	}
+	row := idx.Row()
+	if row < 0 || row >= len(m.results) {
+		return qtcore.NewQVariant()
+	}
+	r := m.results[row]
+	col := idx.Column()
+
+	switch qtcore.ItemDataRole(role) {
+	case qtcore.DisplayRole:
+		switch col {
+		case searchColName:
+			return qtcore.NewQVariantOf(r.Name)
+		case searchColLocation:
+			if r.RelDir == "" {
+				return qtcore.NewQVariantOf(".")
+			}
+			return qtcore.NewQVariantOf(r.RelDir)
+		case searchColSize:
+			if r.IsDir {
+				return qtcore.NewQVariant()
+			}
+			return qtcore.NewQVariantOf(config.FormatSize(r.Size, m.prefs.SizeFormat))
+		case searchColModified:
+			if r.ModTime.IsZero() {
+				return qtcore.NewQVariant()
+			}
+			layout := m.prefs.DateFormat
+			if layout == "" {
+				layout = config.DefaultDateFormat
+			}
+			return qtcore.NewQVariantOf(config.FormatTime(r.ModTime.Local(), layout))
+		}
+	case qtcore.DecorationRole:
+		if col == searchColName {
+			if ic := m.iconForResult(r); ic != nil && !ic.IsNull() {
+				return ic.ToQVariant()
+			}
+		}
+	case qtcore.TextAlignmentRole:
+		return qtcore.NewQVariantOf(int(m.alignmentForCol(col)))
+	}
+	return qtcore.NewQVariant()
+}
+
+type searchRowDelegate struct {
+	qtwidgets.QStyledItemDelegateBase
+	model *searchResultsModel
+}
+
+func (d *searchRowDelegate) Paint(painter *qtgui.QPainter, option *qtwidgets.QStyleOptionViewItem, index *qtcore.QModelIndex) {
+	if index != nil && index.IsValid() {
+		row := index.Row()
+		if row >= 0 && row < len(d.model.results) && d.model.results[row].Hidden {
+			painter.Save()
+			painter.SetOpacity(0.6)
+			defer painter.Restore()
+		}
+	}
+	d.Super().Paint(painter, option, index)
+}
+
+// searchResultsView displays ranked recursive search results in a flat
+// native table view matching FileTree's look and keyboard ergonomics.
+type searchResultsView struct {
+	view  *qtwidgets.QTreeView
+	model *searchResultsModel
+
+	onActivate    func(search.Result)
+	onEscape      func()
+	onSelection   func()
+	onContextMenu func(globalPos qtcore.QPoint, clicked *search.Result)
+}
+
+func newSearchResultsView(parent qtwidgets.QWidgetLike, prefs config.ViewSettings) *searchResultsView {
+	view := qtwidgets.NewQTreeView(parent)
+	view.SetObjectName("searchResultsView")
+	view.SetRootIsDecorated(false)
+	view.SetItemsExpandable(false)
+	view.SetUniformRowHeights(true)
+	view.SetAllColumnsShowFocus(true)
+	view.SetAlternatingRowColors(false)
+	view.SetSelectionBehavior(qtwidgets.QAbstractItemViewSelectRows)
+	view.SetSelectionMode(qtwidgets.QAbstractItemViewExtendedSelection)
+	view.SetEditTriggers(qtwidgets.QAbstractItemViewNoEditTriggers)
+	view.SetIconSize(qtcore.QSize{Width: 22, Height: 22})
+
+	model := newSearchResultsModel(view, prefs)
+	view.SetModel(model)
+
+	delegate := &searchRowDelegate{model: model}
+	qtwidgets.NewQStyledItemDelegateWith(delegate, view)
+	view.SetItemDelegate(delegate)
+
+	hdr := view.Header()
+	hdr.SetStretchLastSection(false)
+	hdr.SetSectionResizeMode(searchColName, qtwidgets.QHeaderViewInteractive)
+	hdr.SetSectionResizeMode(searchColLocation, qtwidgets.QHeaderViewStretch)
+	hdr.SetSectionResizeMode(searchColSize, qtwidgets.QHeaderViewInteractive)
+	hdr.SetSectionResizeMode(searchColModified, qtwidgets.QHeaderViewResizeToContents)
+	view.SetColumnWidth(searchColName, 260)
+	view.SetColumnWidth(searchColSize, 100)
+
+	noTips := &tipFilter{}
+	qtcore.NewQObjectWith(noTips, view)
+	view.InstallEventFilter(noTips)
+	view.Viewport().InstallEventFilter(noTips)
+	hdr.InstallEventFilter(noTips)
+	hdr.Viewport().InstallEventFilter(noTips)
+
+	sv := &searchResultsView{
+		view:  view,
+		model: model,
+	}
+
+	view.OnDoubleClicked(func(idx *qtcore.QModelIndex) {
+		sv.activateIndex(idx)
+	})
+	view.SetContextMenuPolicy(qtcore.CustomContextMenu)
+	view.OnCustomContextMenuRequested(func(pos qtcore.QPoint) {
+		if sv.onContextMenu == nil {
+			return
+		}
+		idx := view.IndexAt(pos)
+		var clicked *search.Result
+		if idx != nil && idx.IsValid() {
+			if sel := view.SelectionModel(); sel != nil && !sel.IsSelected(idx) {
+				sel.SetCurrentIndex(idx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+			}
+			if r, ok := sv.resultAt(idx.Row()); ok {
+				cp := r
+				clicked = &cp
+			}
+		} else {
+			view.ClearSelection()
+		}
+		sv.onContextMenu(view.Viewport().MapToGlobal(pos), clicked)
+	})
+	if sel := view.SelectionModel(); sel != nil {
+		sel.OnSelectionChanged(func(*qtcore.QItemSelection, *qtcore.QItemSelection) {
+			if sv.onSelection != nil {
+				sv.onSelection()
+			}
+		})
+	}
+	view.OverrideKeyPressEvent(func(super func(*qtgui.QKeyEvent), e *qtgui.QKeyEvent) {
+		switch qtcore.Key(e.Key()) {
+		case qtcore.Key_Return, qtcore.Key_Enter:
+			if idx := view.CurrentIndex(); idx != nil && idx.IsValid() {
+				sv.activateIndex(idx)
+				return
+			}
+		case qtcore.Key_Escape:
+			if sv.onEscape != nil {
+				sv.onEscape()
+				return
+			}
+		}
+		super(e)
+	})
+
+	return sv
+}
+
+func (sv *searchResultsView) Widget() *qtwidgets.QTreeView {
+	return sv.view
+}
+
+func (sv *searchResultsView) SetResults(results []search.Result) {
+	sv.model.setResults(results)
+}
+
+func (sv *searchResultsView) ApplyViewPrefs(prefs config.ViewSettings) {
+	sv.model.applyPrefs(prefs)
+}
+
+func (sv *searchResultsView) RowCount() int {
+	return len(sv.model.results)
+}
+
+func (sv *searchResultsView) ResultAt(row int) (search.Result, bool) {
+	return sv.resultAt(row)
+}
+
+func (sv *searchResultsView) resultAt(row int) (search.Result, bool) {
+	if row < 0 || row >= len(sv.model.results) {
+		return search.Result{}, false
+	}
+	return sv.model.results[row], true
+}
+
+func (sv *searchResultsView) activateIndex(idx *qtcore.QModelIndex) {
+	if idx == nil || !idx.IsValid() || sv.onActivate == nil {
+		return
+	}
+	if r, ok := sv.resultAt(idx.Row()); ok {
+		sv.onActivate(r)
+	}
+}
+
+func (sv *searchResultsView) FocusFirstItem() {
+	sv.view.SetFocus()
+	if len(sv.model.results) == 0 {
+		return
+	}
+	first := sv.model.Index(0, 0)
+	if first == nil || !first.IsValid() {
+		return
+	}
+	if sel := sv.view.SelectionModel(); sel != nil {
+		sel.SetCurrentIndex(first, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+	} else {
+		sv.view.SetCurrentIndex(first)
+	}
+}
+
+func (sv *searchResultsView) SelectedResults() []search.Result {
+	sel := sv.view.SelectionModel()
+	if sel == nil {
+		return nil
+	}
+	rows := sel.SelectedRows()
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make([]search.Result, 0, len(rows))
+	for _, row := range rows {
+		if r, ok := sv.resultAt(row.Row()); ok {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (sv *searchResultsView) SelectedURLs() []string {
+	sel := sv.SelectedResults()
+	if len(sel) == 0 {
+		return nil
+	}
+	urls := make([]string, 0, len(sel))
+	for _, r := range sel {
+		urls = append(urls, r.URL)
+	}
+	return urls
+}
+
+func (sv *searchResultsView) SelectedKFileItems() []*kiocore.KFileItem {
+	sel := sv.SelectedResults()
+	if len(sel) == 0 {
+		return nil
+	}
+	items := make([]*kiocore.KFileItem, 0, len(sel))
+	for _, r := range sel {
+		if it := kiocore.NewKFileItemWithUrl(r.URL); it != nil && !it.IsNull() {
+			items = append(items, it)
+		}
+	}
+	return items
+}
+
+func (sv *searchResultsView) statusSummary(p search.Progress, sizeFmt string) string {
+	var b strings.Builder
+	switch {
+	case !p.Done && p.TotalHits == 0:
+		b.WriteString("Searching…")
+	case !p.Done:
+		fmt.Fprintf(&b, "Searching… (%d matches)", p.TotalHits)
+	case p.Truncated:
+		fmt.Fprintf(&b, "%d+ matches (showing top %d)", p.TotalHits, len(p.Results))
+	case len(p.Results) == 1:
+		b.WriteString("1 match")
+	default:
+		fmt.Fprintf(&b, "%d matches", len(p.Results))
+	}
+
+	sel := sv.SelectedResults()
+	if len(sel) > 0 {
+		var files int
+		var bytes uint64
+		for _, r := range sel {
+			if !r.IsDir {
+				files++
+				bytes += r.Size
+			}
+		}
+		fmt.Fprintf(&b, " — %d selected", len(sel))
+		if files > 0 {
+			fmt.Fprintf(&b, " (%s)", config.FormatSize(bytes, sizeFmt))
+		}
+	}
+	return b.String()
+}
+
+func localPathFromURL(rawURL string) (string, bool) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "file" {
+		return "", false
+	}
+	if u.Path == "" {
+		return "/", true
+	}
+	return u.Path, true
+}

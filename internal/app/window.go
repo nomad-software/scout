@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"os"
@@ -12,9 +13,11 @@ import (
 	"github.com/nomad-software/fml/internal/icons"
 	"github.com/nomad-software/fml/internal/ops"
 	"github.com/nomad-software/fml/internal/pathbar"
+	"github.com/nomad-software/fml/internal/search"
 	"github.com/nomad-software/fml/internal/tree"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiofilewidgets"
+	"github.com/nomad-software/qute"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qtwidgets"
@@ -30,19 +33,27 @@ type Options struct {
 // full-path URL bar, Places sidebar, expandable tree view, inline search bar,
 // status bar, Settings dialog, and JSON config persistence.
 type MainWindow struct {
-	win        *qtwidgets.QMainWindow
-	toolbar    *qtwidgets.QToolBar
-	acts       map[string]*qtgui.QAction
-	shortcuts  map[string]*qtgui.QShortcut
-	newMenu    *qtwidgets.QMenu
-	splitter   *qtwidgets.QSplitter
-	pathBar    *pathbar.PathBar
-	placesMod  *kiofilewidgets.KFilePlacesModel
-	placesView *kiofilewidgets.KFilePlacesView
-	fileTree   *tree.FileTree
+	win             *qtwidgets.QMainWindow
+	toolbar         *qtwidgets.QToolBar
+	acts            map[string]*qtgui.QAction
+	shortcuts       map[string]*qtgui.QShortcut
+	searchShortcuts map[string]*qtgui.QShortcut
+	newMenu         *qtwidgets.QMenu
+	splitter        *qtwidgets.QSplitter
+	pathBar         *pathbar.PathBar
+	placesMod       *kiofilewidgets.KFilePlacesModel
+	placesView      *kiofilewidgets.KFilePlacesView
+	rightStack      *qtwidgets.QStackedWidget
+	fileTree        *tree.FileTree
+	searchView      *searchResultsView
 
-	searchBar   *qtwidgets.QWidget
-	searchInput *qtwidgets.QLineEdit
+	searchBar    *qtwidgets.QWidget
+	searchInput  *qtwidgets.QLineEdit
+	searchTimer  *qtcore.QTimer
+	searchCancel context.CancelFunc
+	searchGen    uint64
+	searchActive bool
+	searchProg   search.Progress
 
 	statusLeft  *qtwidgets.QLabel
 	statusRight *qtwidgets.QLabel
@@ -94,11 +105,12 @@ func NewWindow(opts Options) *MainWindow {
 	win.SetMinimumSize(config.MinWindowWidth, config.MinWindowHeight)
 
 	w := &MainWindow{
-		win:       win,
-		acts:      make(map[string]*qtgui.QAction),
-		shortcuts: make(map[string]*qtgui.QShortcut),
-		cfgPath:   cfgPath,
-		cfg:       cfg,
+		win:             win,
+		acts:            make(map[string]*qtgui.QAction),
+		shortcuts:       make(map[string]*qtgui.QShortcut),
+		searchShortcuts: make(map[string]*qtgui.QShortcut),
+		cfgPath:         cfgPath,
+		cfg:             cfg,
 	}
 
 	// Debounced timer for persisting window geometry / splitter / view prefs.
@@ -107,6 +119,14 @@ func NewWindow(opts Options) *MainWindow {
 	w.saveTimer.SetInterval(350)
 	w.saveTimer.OnTimeout(func() {
 		_ = w.SaveSettings()
+	})
+
+	// Short debounce timer for recursive search as the user types.
+	w.searchTimer = qtcore.NewQTimer(win)
+	w.searchTimer.SetSingleShot(true)
+	w.searchTimer.SetInterval(60)
+	w.searchTimer.OnTimeout(func() {
+		w.startRecursiveSearch()
 	})
 
 	w.makeActions()
@@ -160,8 +180,13 @@ func NewWindow(opts Options) *MainWindow {
 	w.searchBar.SetVisible(false)
 	rightLayout.AddWidget(w.searchBar)
 
-	w.fileTree = tree.New(rightPane, cfg.View)
-	rightLayout.AddWidgetFull(w.fileTree.Widget(), 1, 0)
+	w.rightStack = qtwidgets.NewQStackedWidget(rightPane)
+	w.rightStack.SetObjectName("rightStack")
+	w.fileTree = tree.New(w.rightStack, cfg.View)
+	w.searchView = newSearchResultsView(w.rightStack, cfg.View)
+	w.rightStack.AddWidget(w.fileTree.Widget())
+	w.rightStack.AddWidget(w.searchView.Widget())
+	rightLayout.AddWidgetFull(w.rightStack, 1, 0)
 	w.splitter.AddWidget(rightPane)
 
 	w.splitter.SetStretchFactor(0, 0)
@@ -318,10 +343,10 @@ func (w *MainWindow) buildSearchBar(parent *qtwidgets.QWidget) *qtwidgets.QWidge
 
 	w.searchInput = qtwidgets.NewQLineEdit(bar)
 	w.searchInput.SetObjectName("searchInput")
-	w.searchInput.SetPlaceholderText("Filter files in current view…")
+	w.searchInput.SetPlaceholderText("Search files recursively…")
 	w.searchInput.SetClearButtonEnabled(true)
 	w.searchInput.OnTextChanged(func(text string) {
-		w.fileTree.SetFilter(text)
+		w.onSearchTextChanged(text)
 	})
 	w.searchInput.OverrideKeyPressEvent(func(super func(*qtgui.QKeyEvent), e *qtgui.QKeyEvent) {
 		switch qtcore.Key(e.Key()) {
@@ -329,7 +354,11 @@ func (w *MainWindow) buildSearchBar(parent *qtwidgets.QWidget) *qtwidgets.QWidge
 			w.closeSearch()
 			return
 		case qtcore.Key_Down, qtcore.Key_Return, qtcore.Key_Enter:
-			w.fileTree.FocusFirstItem()
+			if w.searchActive {
+				w.searchView.FocusFirstItem()
+			} else {
+				w.fileTree.FocusFirstItem()
+			}
 			return
 		}
 		super(e)
@@ -357,12 +386,106 @@ func (w *MainWindow) toggleSearch() {
 }
 
 func (w *MainWindow) closeSearch() {
+	w.stopRecursiveSearch()
 	if !w.searchBar.IsVisible() {
 		return
 	}
 	w.searchInput.Clear()
 	w.searchBar.SetVisible(false)
 	w.fileTree.Widget().SetFocus()
+}
+
+func (w *MainWindow) onSearchTextChanged(text string) {
+	query := strings.TrimSpace(text)
+	if query == "" {
+		w.stopRecursiveSearch()
+		w.fileTree.SetFilter("")
+		return
+	}
+	if _, ok := localPathFromURL(w.loadedURL); ok {
+		w.fileTree.SetFilter("")
+		w.searchActive = true
+		w.rightStack.SetCurrentWidget(w.searchView.Widget())
+		w.cancelSearch()
+		w.searchProg = search.Progress{Done: false}
+		w.updateSearchStatus()
+		w.searchTimer.Start()
+		return
+	}
+	// Fallback for non-local KIO locations (e.g. trash:/, sftp://).
+	w.stopRecursiveSearch()
+	w.fileTree.SetFilter(text)
+}
+
+func (w *MainWindow) cancelSearch() {
+	if w.searchTimer != nil {
+		w.searchTimer.Stop()
+	}
+	w.searchGen++
+	if w.searchCancel != nil {
+		w.searchCancel()
+		w.searchCancel = nil
+	}
+}
+
+func (w *MainWindow) stopRecursiveSearch() {
+	w.cancelSearch()
+	wasActive := w.searchActive
+	w.searchActive = false
+	w.searchProg = search.Progress{}
+	if w.searchView != nil {
+		w.searchView.SetResults(nil)
+	}
+	if w.rightStack != nil && w.fileTree != nil {
+		w.rightStack.SetCurrentWidget(w.fileTree.Widget())
+	}
+	if wasActive && w.fileTree != nil {
+		w.updateStatus(w.fileTree.Status())
+	}
+}
+
+func (w *MainWindow) startRecursiveSearch() {
+	if !w.searchActive || !w.win.Alive() {
+		return
+	}
+	query := strings.TrimSpace(w.searchInput.Text())
+	rootDir, ok := localPathFromURL(w.loadedURL)
+	if !ok || query == "" {
+		return
+	}
+
+	w.cancelSearch()
+	gen := w.searchGen
+	ctx, cancel := context.WithCancel(context.Background())
+	w.searchCancel = cancel
+
+	opts := search.Options{
+		RootDir:    rootDir,
+		Query:      query,
+		ShowHidden: w.fileTree.ShowHidden(),
+		MaxDepth:   w.cfg.Search.MaxDepth,
+	}
+
+	go func() {
+		defer cancel()
+		search.Walk(ctx, opts, func(p search.Progress) {
+			qute.Post(func() {
+				if gen != w.searchGen || !w.win.Alive() || !w.searchActive {
+					return
+				}
+				w.searchProg = p
+				w.searchView.SetResults(p.Results)
+				w.updateSearchStatus()
+			})
+		})
+	}()
+}
+
+func (w *MainWindow) updateSearchStatus() {
+	if !w.win.Alive() || !w.statusLeft.Alive() || !w.searchActive {
+		return
+	}
+	w.statusLeft.SetText(w.searchView.statusSummary(w.searchProg, w.cfg.View.SizeFormat))
 }
 
 func (w *MainWindow) runAction(id string) {
@@ -512,6 +635,29 @@ func (w *MainWindow) wireSignals() {
 		}
 	})
 
+	w.searchView.onActivate = func(r search.Result) {
+		if r.IsDir {
+			w.closeSearch()
+			w.Navigate(r.URL)
+			w.fileTree.Widget().SetFocus()
+			return
+		}
+		ops.OpenURL(r.URL, w.win.Ptr(), func(errMsg string) {
+			if w.win.Alive() {
+				w.win.StatusBar().ShowMessageFull(errMsg, 5000)
+			}
+		})
+	}
+	w.searchView.onEscape = func() {
+		w.closeSearch()
+	}
+	w.searchView.onSelection = func() {
+		w.updateSearchStatus()
+	}
+	w.searchView.onContextMenu = func(globalPos qtcore.QPoint, clicked *search.Result) {
+		w.showSearchContextMenu(globalPos, clicked)
+	}
+
 	w.splitter.OnSplitterMoved(func(int, int) {
 		w.scheduleSave()
 	})
@@ -522,6 +668,7 @@ func (w *MainWindow) wireSignals() {
 	})
 
 	w.win.OverrideCloseEvent(func(super func(*qtgui.QCloseEvent), e *qtgui.QCloseEvent) {
+		w.cancelSearch()
 		w.saveTimer.Stop()
 		_ = w.SaveSettings()
 		super(e)
@@ -540,6 +687,12 @@ func (w *MainWindow) wireShortcuts() {
 		sc.OnActivated(fn)
 		w.shortcuts[id] = sc
 	}
+	bindSearch := func(id string, fn func()) {
+		sc := qtgui.NewQShortcut(w.searchView.Widget())
+		sc.SetContext(qtcore.WidgetShortcut)
+		sc.OnActivated(fn)
+		w.searchShortcuts[id] = sc
+	}
 	bind("edit_path", func() {
 		w.pathBar.SetEditing(true)
 	})
@@ -547,9 +700,12 @@ func (w *MainWindow) wireShortcuts() {
 	bind("new_file", w.promptNewFile)
 	bind("toggle_hidden", func() {
 		w.fileTree.SetShowHidden(!w.fileTree.ShowHidden())
+		if w.searchActive {
+			w.startRecursiveSearch()
+		}
 	})
 
-	// File operation shortcuts scoped to the tree widget so inline rename,
+	// File operation shortcuts scoped to the tree/search views so inline rename,
 	// search input, and path edit keep standard text editing shortcuts.
 	bindTree("copy", w.CopySelected)
 	bindTree("cut", w.CutSelected)
@@ -558,6 +714,11 @@ func (w *MainWindow) wireShortcuts() {
 	bindTree("rename", func() { w.RenameSelected() })
 	bindTree("undo", func() { w.Undo() })
 	bindTree("properties", w.ShowProperties)
+
+	bindSearch("copy", w.CopySelected)
+	bindSearch("cut", w.CutSelected)
+	bindSearch("trash", w.TrashSelected)
+	bindSearch("properties", w.ShowProperties)
 
 	w.applyShortcuts()
 }
@@ -573,6 +734,11 @@ func (w *MainWindow) applyShortcuts() {
 		sc.SetKey(ks)
 		ks.Delete()
 	}
+	for id, sc := range w.searchShortcuts {
+		ks := keySequence(w.cfg.Keybindings[id])
+		sc.SetKey(ks)
+		ks.Delete()
+	}
 	if w.pathBar != nil {
 		w.pathBar.SetEditShortcutHint(w.cfg.Keybindings["edit_path"])
 	}
@@ -581,6 +747,9 @@ func (w *MainWindow) applyShortcuts() {
 // Refresh reloads the current directory and refreshes free space.
 func (w *MainWindow) Refresh() {
 	w.fileTree.Reload()
+	if w.searchActive {
+		w.startRecursiveSearch()
+	}
 	if w.loadedURL != "" {
 		w.refreshFreeSpace(w.loadedURL)
 	}
@@ -600,14 +769,28 @@ func (w *MainWindow) showError(msg string) {
 	}
 }
 
+func (w *MainWindow) activeSelectedURLs() []string {
+	if w.searchActive {
+		return w.searchView.SelectedURLs()
+	}
+	return w.fileTree.SelectedURLs()
+}
+
+func (w *MainWindow) activeSelectedItems() []*kiocore.KFileItem {
+	if w.searchActive {
+		return w.searchView.SelectedKFileItems()
+	}
+	return w.fileTree.SelectedItems()
+}
+
 // CopySelected copies the selected items to the system clipboard.
 func (w *MainWindow) CopySelected() {
-	ops.CopyToClipboard(w.fileTree.SelectedURLs(), false)
+	ops.CopyToClipboard(w.activeSelectedURLs(), false)
 }
 
 // CutSelected cuts the selected items onto the system clipboard.
 func (w *MainWindow) CutSelected() {
-	ops.CopyToClipboard(w.fileTree.SelectedURLs(), true)
+	ops.CopyToClipboard(w.activeSelectedURLs(), true)
 }
 
 // Paste pastes clipboard contents into the active target directory.
@@ -626,13 +809,15 @@ func (w *MainWindow) PasteInto(destDirURL string) {
 
 // TrashSelected moves the selected items to the desktop trash via DeleteOrTrashJob.
 func (w *MainWindow) TrashSelected() {
-	urls := w.fileTree.SelectedURLs()
+	urls := w.activeSelectedURLs()
 	if len(urls) == 0 {
 		return
 	}
 	ops.Trash(urls, w.win.Ptr(), kiocore.AskUserActionInterfaceDefaultConfirmation, func(errMsg string) {
 		if errMsg != "" {
 			w.showError(errMsg)
+		} else if w.searchActive {
+			w.startRecursiveSearch()
 		}
 	})
 }
@@ -649,7 +834,7 @@ func (w *MainWindow) Undo() bool {
 
 // ShowProperties opens KPropertiesDialog for the selected items (or current directory).
 func (w *MainWindow) ShowProperties() {
-	ops.ShowProperties(w.fileTree.SelectedItems(), w.loadedURL, w.win.Ptr())
+	ops.ShowProperties(w.activeSelectedItems(), w.loadedURL, w.win.Ptr())
 }
 
 func (w *MainWindow) loadLocation(u string) {
@@ -659,6 +844,7 @@ func (w *MainWindow) loadLocation(u string) {
 	u = bridge.NormalizeLocationURL(u)
 	w.loadedURL = u
 	w.pathBar.SetURL(u)
+	w.stopRecursiveSearch()
 	if w.searchBar != nil && w.searchBar.IsVisible() {
 		w.searchInput.Clear()
 	}
@@ -675,7 +861,7 @@ func (w *MainWindow) updateNavButtons() {
 }
 
 func (w *MainWindow) updateStatus(st tree.Status) {
-	if !w.win.Alive() || !w.statusLeft.Alive() {
+	if !w.win.Alive() || !w.statusLeft.Alive() || w.searchActive {
 		return
 	}
 	var b strings.Builder
