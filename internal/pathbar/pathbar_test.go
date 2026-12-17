@@ -6,6 +6,7 @@ import (
 
 	"github.com/nomad-software/qute"
 	"github.com/nomad-software/qute/qtcore"
+	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qutetest"
 	"github.com/nomad-software/qute/qtwidgets"
 )
@@ -106,6 +107,54 @@ func TestBreadcrumbButtonGeometry(t *testing.T) {
 		if shot := os.Getenv("FML_HOVER_SHOT"); shot != "" {
 			qutetest.Wait(20)
 			_ = qute.SaveScreenshot(win, shot)
+		}
+	})
+}
+
+func TestFocusOutExitsEditMode(t *testing.T) {
+	qutetest.Run(t, func() {
+		win := qtwidgets.NewQWidget(nil)
+		defer win.Delete()
+		win.Resize(420, 120)
+		lay := qtwidgets.NewQVBoxLayout(win)
+
+		pb := New(win, nil)
+		pb.SetURL("file:///home/gary")
+		other := qtwidgets.NewQLineEdit(win)
+		lay.AddWidget(pb.Widget())
+		lay.AddWidget(other)
+		win.Show()
+		win.ActivateWindow()
+		qutetest.Wait(20)
+
+		pb.SetEditing(true)
+		qutetest.Wait(20)
+		if !pb.IsEditing() || !pb.LineEdit().HasFocus() {
+			t.Fatalf("expected editing=true and focus on path line edit (editing=%v focus=%v)", pb.IsEditing(), pb.LineEdit().HasFocus())
+		}
+
+		// Popup focus loss (e.g. QLineEdit right-click context menu) keeps edit mode active.
+		popupEv := qtgui.NewQFocusEventWithTypeFull(qtcore.QEventFocusOut, qtcore.PopupFocusReason)
+		qtcore.QCoreApplicationSendEvent(pb.LineEdit(), popupEv)
+		popupEv.Delete()
+		if !pb.IsEditing() {
+			t.Errorf("PopupFocusReason should keep path bar in edit mode")
+		}
+
+		// Moving focus to another widget returns path bar to breadcrumb mode without stealing focus back.
+		other.SetFocus()
+		qutetest.Wait(20)
+		if pb.IsEditing() {
+			t.Errorf("moving focus away should exit edit mode")
+		}
+		if pb.EditButton().IsChecked() {
+			t.Errorf("Edit button should be unchecked after focus loss")
+		}
+		if !pb.scroll.IsVisible() {
+			t.Errorf("breadcrumb scroll area should be visible after focus loss")
+		}
+		if !other.HasFocus() {
+			t.Errorf("focus should remain on the newly focused widget")
 		}
 	})
 }

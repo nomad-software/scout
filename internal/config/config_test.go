@@ -1,8 +1,10 @@
 package config
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -129,5 +131,49 @@ func TestEmptyCustomActionsPersistsAcrossReload(t *testing.T) {
 	}
 	if len(got.CustomActions) != 0 {
 		t.Errorf("reloaded custom_actions = %+v, want empty slice", got.CustomActions)
+	}
+}
+
+func TestKeybindingsRoundTripAndClashes(t *testing.T) {
+	if got := Clashes(DefaultKeybindings); len(got) != 0 {
+		t.Fatalf("DefaultKeybindings has clashes: %v", got)
+	}
+
+	for range 20 {
+		got := Clashes(map[string]string{
+			"copy":     "Ctrl+C",
+			"cut":      "ctrl + c",
+			"search":   "Ctrl+F",
+			"new_file": "",
+			"refresh":  "F5",
+			"rename":   "f5",
+		})
+		want := []Clash{
+			{Key: "Ctrl+C", Actions: []string{"copy", "cut"}},
+			{Key: "F5", Actions: []string{"refresh", "rename"}},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("Clashes = %+v, want %+v", got, want)
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "settings.json")
+	cfg := Default()
+	cfg.Keybindings["refresh"] = "Ctrl+R"
+	cfg.Keybindings["quit"] = ""
+	cfg.Keybindings["unknown_action"] = "Ctrl+Alt+Z"
+	if err := SaveTo(path, cfg); err != nil {
+		t.Fatalf("SaveTo: %v", err)
+	}
+
+	got, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	want := maps.Clone(DefaultKeybindings)
+	want["refresh"] = "Ctrl+R"
+	want["quit"] = ""
+	if !maps.Equal(got.Keybindings, want) {
+		t.Errorf("Keybindings = %+v, want %+v", got.Keybindings, want)
 	}
 }

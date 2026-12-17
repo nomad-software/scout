@@ -123,11 +123,11 @@ func TestThemeSwitchingAndSettingsTab(t *testing.T) {
 			return
 		}
 
-		// Verify tab order (General, Columns, Actions, User interface) and default theme.
+		// Verify tab order (General, Columns, Actions, User interface, Keyboard Shortcuts) and default theme.
 		s := w.newSettingsDialog()
-		if s.tabs.Count() != 4 || s.tabs.TabText(1) != "Columns" || s.tabs.TabText(2) != "Actions" || s.tabs.TabText(3) != "User interface" {
-			t.Errorf("tabs = %d (%q, %q, %q, %q), want 4 (General, Columns, Actions, User interface)",
-				s.tabs.Count(), s.tabs.TabText(0), s.tabs.TabText(1), s.tabs.TabText(2), s.tabs.TabText(3))
+		if s.tabs.Count() != 5 || s.tabs.TabText(1) != "Columns" || s.tabs.TabText(2) != "Actions" || s.tabs.TabText(3) != "User interface" || s.tabs.TabText(4) != "Keyboard Shortcuts" {
+			t.Errorf("tabs = %d (%q, %q, %q, %q, %q), want 5 (General, Columns, Actions, User interface, Keyboard Shortcuts)",
+				s.tabs.Count(), s.tabs.TabText(0), s.tabs.TabText(1), s.tabs.TabText(2), s.tabs.TabText(3), s.tabs.TabText(4))
 		}
 		if !s.tabs.Widget(3).IsAncestorOf(s.theme.AsQWidget()) {
 			t.Errorf("theme combo box is not inside the User interface tab")

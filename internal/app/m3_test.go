@@ -3,14 +3,17 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nomad-software/fml/internal/bridge"
+	"github.com/nomad-software/fml/internal/config"
 	"github.com/nomad-software/gokio/kiowidgets"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qutetest"
+	"github.com/nomad-software/qute/qtwidgets"
 )
 
 func TestRecursiveFilterBarAndKeyboardFlow(t *testing.T) {
@@ -402,6 +405,18 @@ func TestKeyboardShortcutsPolish(t *testing.T) {
 			return
 		}
 
+		// Ctrl+L then focusing the file tree exits path bar edit mode back to normal breadcrumb mode.
+		qutetest.Key(tv, qtcore.Key_L, qtcore.ControlModifier)
+		if !waitUntil(func() bool { return w.pathBar.IsEditing() && w.pathBar.LineEdit().HasFocus() }, 2*time.Second) {
+			t.Errorf("third Ctrl+L did not enter edit mode")
+			return
+		}
+		tv.SetFocus()
+		if !waitUntil(func() bool { return !w.pathBar.IsEditing() && tv.HasFocus() }, 2*time.Second) {
+			t.Errorf("moving focus from pathBar to file tree did not exit edit mode (editing=%v, treeFocus=%v)", w.pathBar.IsEditing(), tv.HasFocus())
+			return
+		}
+
 		// F5 refreshes the listing and picks up externally created files.
 		if err := os.WriteFile(filepath.Join(root, "fresh.txt"), []byte("new"), 0o644); err != nil {
 			t.Errorf("WriteFile fresh.txt: %v", err)
@@ -410,6 +425,106 @@ func TestKeyboardShortcutsPolish(t *testing.T) {
 		qutetest.Key(tv, qtcore.Key_F5, 0)
 		if !waitUntil(func() bool { return w.Tree().RowCount() == 4 }, 5*time.Second) {
 			t.Errorf("F5 refresh did not show newly created file (rows=%d)", w.Tree().RowCount())
+		}
+	})
+}
+
+func TestKeyboardShortcutsSettingsTab(t *testing.T) {
+	root := makeFixtureDir(t)
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+		qutetest.Wait(40)
+
+		s := w.newSettingsDialog()
+		defer s.dlg.Delete()
+
+		if s.tabs.Count() != 5 || s.tabs.TabText(3) != "User interface" || s.tabs.TabText(4) != "Keyboard Shortcuts" {
+			t.Fatalf("unexpected tabs: count=%d tab3=%q tab4=%q", s.tabs.Count(), s.tabs.TabText(3), s.tabs.TabText(4))
+		}
+		if len(s.shortcutEdits) != len(shortcutSpecs) {
+			t.Fatalf("shortcut edits count = %d, want %d", len(s.shortcutEdits), len(shortcutSpecs))
+		}
+		if !s.tabs.Widget(4).IsAncestorOf(s.shortcutEdits["search"].AsQWidget()) {
+			t.Errorf("search shortcut edit is not inside the Keyboard Shortcuts tab")
+		}
+
+		// Change both a toolbar action shortcut (search) and a QShortcut (refresh), then apply.
+		ksSearch := keySequence("Ctrl+Shift+F")
+		s.shortcutEdits["search"].SetKeySequence(ksSearch)
+		ksSearch.Delete()
+		ksRefresh := keySequence("Ctrl+R")
+		s.shortcutEdits["refresh"].SetKeySequence(ksRefresh)
+		ksRefresh.Delete()
+		ksEditPath := keySequence("Ctrl+G")
+		s.shortcutEdits["edit_path"].SetKeySequence(ksEditPath)
+		ksEditPath.Delete()
+
+		if !s.apply() {
+			t.Fatalf("apply() failed for valid custom shortcuts")
+		}
+		if got := w.acts["search"].Shortcut().ToString(); got != "Ctrl+Shift+F" {
+			t.Errorf("search QAction shortcut = %q, want %q", got, "Ctrl+Shift+F")
+		}
+		if got := w.shortcuts["refresh"].Key().ToString(); got != "Ctrl+R" {
+			t.Errorf("refresh QShortcut key = %q, want %q", got, "Ctrl+R")
+		}
+		if got := w.pathBar.EditButton().ToolTip(); got != "Edit path (Ctrl+G)" {
+			t.Errorf("pathBar edit button tooltip = %q, want %q", got, "Edit path (Ctrl+G)")
+		}
+
+		saved, err := config.LoadFrom(cfgPath)
+		if err != nil {
+			t.Fatalf("LoadFrom saved config: %v", err)
+		}
+		if saved.Keybindings["search"] != "Ctrl+Shift+F" || saved.Keybindings["refresh"] != "Ctrl+R" || saved.Keybindings["edit_path"] != "Ctrl+G" {
+			t.Errorf("saved keybindings = %+v", saved.Keybindings)
+		}
+
+		// Clashing shortcuts must be refused, switch to the Keyboard Shortcuts tab, and report action labels.
+		s.tabs.SetCurrentIndex(0)
+		ksClash := keySequence("Ctrl+R")
+		s.shortcutEdits["search"].SetKeySequence(ksClash)
+		ksClash.Delete()
+
+		var warningText string
+		qutetest.WhenModal(t, func(m *qtwidgets.QWidget) {
+			box := qtwidgets.QMessageBoxCast(m)
+			warningText = box.Text()
+			qutetest.Click(box.Button(qtwidgets.QMessageBoxOk))
+		})
+		if s.apply() {
+			t.Errorf("clashing shortcuts should not be applied")
+		}
+		if s.tabs.CurrentIndex() != 4 {
+			t.Errorf("active tab after clash = %d, want 4 (Keyboard Shortcuts)", s.tabs.CurrentIndex())
+		}
+		if !strings.Contains(warningText, "Ctrl+R: Refresh, Search") {
+			t.Errorf("clash warning = %q, want %q", warningText, "Ctrl+R: Refresh, Search")
+		}
+
+		// Restore Defaults resets all editors back to DefaultKeybindings.
+		qutetest.Click(s.restoreShortcuts)
+		qutetest.Wait(20)
+		if got := s.shortcutEdits["search"].KeySequence().ToString(); got != config.DefaultKeybindings["search"] {
+			t.Errorf("after Restore Defaults, search = %q, want %q", got, config.DefaultKeybindings["search"])
+		}
+		if got := s.shortcutEdits["refresh"].KeySequence().ToString(); got != config.DefaultKeybindings["refresh"] {
+			t.Errorf("after Restore Defaults, refresh = %q, want %q", got, config.DefaultKeybindings["refresh"])
+		}
+		if !s.apply() {
+			t.Fatalf("apply() after Restore Defaults failed")
+		}
+		if got := w.acts["search"].Shortcut().ToString(); got != config.DefaultKeybindings["search"] {
+			t.Errorf("restored search QAction shortcut = %q, want %q", got, config.DefaultKeybindings["search"])
 		}
 	})
 }

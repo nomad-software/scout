@@ -72,6 +72,8 @@ type settingsDialog struct {
 	customActions    []config.CustomAction
 	refreshActions   func(selectRow int)
 	theme            *qtwidgets.QComboBox
+	shortcutEdits    map[string]*qtwidgets.QKeySequenceEdit
+	restoreShortcuts *qtwidgets.QPushButton
 	apply            func() bool
 }
 
@@ -520,6 +522,11 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	ul.AddStretch()
 
 	s.tabs.AddTab(uiPage, "User interface")
+
+	// ---- Keyboard Shortcuts tab
+	keysPage, readKeys := w.shortcutsTab(s)
+	s.tabs.AddTab(keysPage, "Keyboard Shortcuts")
+
 	root.AddWidget(s.tabs)
 
 	buttons := qtwidgets.NewQDialogButtonBoxWithStandardButton(
@@ -529,6 +536,14 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	root.AddWidget(buttons)
 
 	s.apply = func() bool {
+		bindings, clashes := readKeys()
+		if len(clashes) > 0 {
+			s.tabs.SetCurrentWidget(keysPage)
+			qtwidgets.QMessageBoxWarning(dlg, "Files", "These shortcuts are used by more than one action:\n\n"+
+				strings.Join(clashes, "\n")+"\n\nChange or clear them, then try again.")
+			return false
+		}
+
 		dfmt := strings.TrimSpace(fmtInput.Text())
 		if dfmt == "" {
 			dfmt = config.DefaultDateFormat
@@ -553,6 +568,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		w.cfg.View.Columns = cols
 		w.cfg.View.ColumnAlignments = aligns
 		w.cfg.CustomActions = slices.Clone(s.customActions)
+		w.cfg.Keybindings = bindings
 
 		themeChanged := w.cfg.UI.Theme != themeChoice.value()
 		w.cfg.UI.Theme = themeChoice.value()
@@ -560,6 +576,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 			w.applyTheme()
 		}
 
+		w.applyShortcuts()
 		w.fileTree.ApplyViewPrefs(w.cfg.View)
 		w.updateStatus(w.fileTree.Status())
 		w.updateFreeSpaceLabel()
@@ -582,6 +599,83 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	})
 
 	return s
+}
+
+// shortcutsTab builds the Settings dialog's Keyboard Shortcuts page. read
+// returns the shortcuts as edited, in Qt's portable text, with any that
+// more than one action has.
+func (w *MainWindow) shortcutsTab(s *settingsDialog) (page *qtwidgets.QWidget, read func() (map[string]string, []string)) {
+	page = qtwidgets.NewQWidget(nil)
+	outer := qtwidgets.NewQVBoxLayout(page)
+	note := qtwidgets.NewQLabelWithText("Click a shortcut and press the new keys. Clear it to leave the action without one.", nil)
+	note.SetWordWrap(true)
+	outer.AddWidget(note)
+
+	scroll := qtwidgets.NewQScrollArea(page)
+	scroll.SetWidgetResizable(true)
+	inner := qtwidgets.NewQWidget(nil)
+	form := qtwidgets.NewQFormLayout(inner)
+	s.shortcutEdits = make(map[string]*qtwidgets.QKeySequenceEdit, len(shortcutSpecs))
+	edits := make([]*qtwidgets.QKeySequenceEdit, len(shortcutSpecs))
+	for i, spec := range shortcutSpecs {
+		e := qtwidgets.NewQKeySequenceEdit(inner)
+		e.SetObjectName("shortcut_" + spec.id)
+		e.SetClearButtonEnabled(true)
+		ks := keySequence(w.cfg.Keybindings[spec.id])
+		e.SetKeySequence(ks)
+		ks.Delete()
+		// One key combination per action: anything typed after the
+		// first is dropped.
+		e.SetMaximumSequenceLength(1)
+		edits[i] = e
+		s.shortcutEdits[spec.id] = e
+		form.AddRowText(spec.label+":", e)
+	}
+	scroll.SetWidget(inner)
+	outer.AddWidgetFull(scroll, 1, 0)
+
+	defaults := qtwidgets.NewQPushButtonWithText("Restore Defaults", nil)
+	defaults.SetObjectName("settingsShortcutsRestoreDefaults")
+	defaults.OnClicked(func(bool) {
+		for i, spec := range shortcutSpecs {
+			ks := keySequence(config.DefaultKeybindings[spec.id])
+			edits[i].SetKeySequence(ks)
+			ks.Delete()
+		}
+	})
+	s.restoreShortcuts = defaults
+	row := qtwidgets.NewQHBoxLayout(nil)
+	row.AddStretch()
+	row.AddWidget(defaults)
+	outer.AddLayout(row)
+
+	read = func() (map[string]string, []string) {
+		out := make(map[string]string, len(shortcutSpecs))
+		for i, spec := range shortcutSpecs {
+			ks := edits[i].KeySequence()
+			out[spec.id] = ks.ToString()
+			ks.Delete()
+		}
+		var clashes []string
+		for _, c := range config.Clashes(out) {
+			clashes = append(clashes, labelClash(c))
+		}
+		return out, clashes
+	}
+	return page, read
+}
+
+// labelClash describes a clash with the actions' labels: "Ctrl+C: Copy, Cut".
+func labelClash(clash config.Clash) string {
+	labels := make([]string, 0, len(clash.Actions))
+	for _, id := range clash.Actions {
+		label := id
+		if i := slices.IndexFunc(shortcutSpecs, func(s shortcutSpec) bool { return s.id == id }); i >= 0 {
+			label = shortcutSpecs[i].label
+		}
+		labels = append(labels, label)
+	}
+	return clash.Key + ": " + strings.Join(labels, ", ")
 }
 
 func (w *MainWindow) showSettings() {

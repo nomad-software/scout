@@ -3,8 +3,11 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -47,12 +50,36 @@ type CustomAction struct {
 	Target  string `json:"target,omitempty"`
 }
 
+// DefaultKeybindings maps every action that can have a keyboard shortcut to its
+// default shortcut in Qt's portable text format ("" leaves an action unbound).
+var DefaultKeybindings = map[string]string{
+	"back":          "Alt+Left",
+	"forward":       "Alt+Right",
+	"up":            "Alt+Up",
+	"edit_path":     "Ctrl+L",
+	"refresh":       "F5",
+	"new":           "Ctrl+Shift+N",
+	"new_file":      "",
+	"copy":          "Ctrl+C",
+	"cut":           "Ctrl+X",
+	"paste":         "Ctrl+V",
+	"rename":        "F2",
+	"trash":         "Del",
+	"undo":          "Ctrl+Z",
+	"properties":    "Alt+Return",
+	"search":        "Ctrl+F",
+	"toggle_hidden": "Ctrl+H",
+	"settings":      "Ctrl+,",
+	"quit":          "Ctrl+Q",
+}
+
 // Settings holds persistent user preferences stored in ~/.config/fml/settings.json.
 type Settings struct {
-	Window        WindowSettings `json:"window"`
-	View          ViewSettings   `json:"view"`
-	UI            UISettings     `json:"ui"`
-	CustomActions []CustomAction `json:"custom_actions"`
+	Window        WindowSettings    `json:"window"`
+	View          ViewSettings      `json:"view"`
+	UI            UISettings        `json:"ui"`
+	CustomActions []CustomAction    `json:"custom_actions"`
+	Keybindings   map[string]string `json:"keybindings"`
 }
 
 // UISettings stores user interface preferences.
@@ -141,6 +168,7 @@ func Default() Settings {
 				Target:  CustomActionAll,
 			},
 		},
+		Keybindings: maps.Clone(DefaultKeybindings),
 	}
 }
 
@@ -319,4 +347,55 @@ func (s *Settings) normalize() {
 		}
 		s.CustomActions = cleaned
 	}
+	if s.Keybindings == nil {
+		s.Keybindings = maps.Clone(DefaultKeybindings)
+	} else {
+		for action := range s.Keybindings {
+			if _, ok := DefaultKeybindings[action]; !ok {
+				delete(s.Keybindings, action)
+			}
+		}
+		for action, defKey := range DefaultKeybindings {
+			if _, ok := s.Keybindings[action]; !ok {
+				s.Keybindings[action] = defKey
+			}
+		}
+	}
+}
+
+// normalizeShortcut puts a shortcut in the form shortcuts are compared in:
+// without spaces, in lower case.
+func normalizeShortcut(s string) string {
+	return strings.ToLower(strings.ReplaceAll(s, " ", ""))
+}
+
+// Clash is a shortcut that more than one action has.
+type Clash struct {
+	Key     string   // as the first of the actions spells it
+	Actions []string // sorted
+}
+
+// String returns the clash as "Ctrl+S (copy, cut)".
+func (c Clash) String() string {
+	return fmt.Sprintf("%s (%s)", c.Key, strings.Join(c.Actions, ", "))
+}
+
+// Clashes returns each shortcut that more than one action has, with those
+// actions, sorted by the shortcut.
+func Clashes(bindings map[string]string) []Clash {
+	byKey := map[string][]string{}
+	for action, key := range bindings {
+		if n := normalizeShortcut(key); n != "" {
+			byKey[n] = append(byKey[n], action)
+		}
+	}
+	var out []Clash
+	for _, actions := range byKey {
+		if len(actions) > 1 {
+			slices.Sort(actions)
+			out = append(out, Clash{Key: bindings[actions[0]], Actions: actions})
+		}
+	}
+	slices.SortFunc(out, func(a, b Clash) int { return strings.Compare(a.String(), b.String()) })
+	return out
 }

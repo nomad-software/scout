@@ -234,6 +234,14 @@ func New(parent qtwidgets.QWidgetLike, editIcon *qtgui.QIcon) *PathBar {
 		super(e)
 	})
 
+	edit.OverrideFocusOutEvent(func(super func(*qtgui.QFocusEvent), e *qtgui.QFocusEvent) {
+		super(e)
+		if !pb.editing || e.Reason() == qtcore.PopupFocusReason {
+			return
+		}
+		pb.SetEditing(false)
+	})
+
 	return pb
 }
 
@@ -294,6 +302,15 @@ func (pb *PathBar) SetEditing(editing bool) {
 	}
 }
 
+// SetEditShortcutHint updates the Edit button tooltip to reflect the active shortcut.
+func (pb *PathBar) SetEditShortcutHint(shortcut string) {
+	if shortcut == "" {
+		pb.editBtn.SetToolTip("Edit path")
+		return
+	}
+	pb.editBtn.SetToolTip("Edit path (" + shortcut + ")")
+}
+
 // RefreshPalette re-applies the breadcrumb background tint from the active
 // application palette so PathBar tracks runtime theme and system palette changes.
 func (pb *PathBar) RefreshPalette() {
@@ -313,6 +330,9 @@ func (pb *PathBar) applyBreadcrumbPalette() {
 }
 
 func (pb *PathBar) applyBreadcrumbMode() {
+	if pb.edit.HasFocus() {
+		pb.edit.ClearFocus()
+	}
 	pb.edit.SetText("")
 	pb.edit.SetFocusPolicy(qtcore.NoFocus)
 	pb.edit.SetContextMenuPolicy(qtcore.PreventContextMenu)

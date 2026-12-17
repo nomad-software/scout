@@ -33,6 +33,7 @@ type MainWindow struct {
 	win        *qtwidgets.QMainWindow
 	toolbar    *qtwidgets.QToolBar
 	acts       map[string]*qtgui.QAction
+	shortcuts  map[string]*qtgui.QShortcut
 	newMenu    *qtwidgets.QMenu
 	splitter   *qtwidgets.QSplitter
 	pathBar    *pathbar.PathBar
@@ -93,10 +94,11 @@ func NewWindow(opts Options) *MainWindow {
 	win.SetMinimumSize(config.MinWindowWidth, config.MinWindowHeight)
 
 	w := &MainWindow{
-		win:     win,
-		acts:    make(map[string]*qtgui.QAction),
-		cfgPath: cfgPath,
-		cfg:     cfg,
+		win:       win,
+		acts:      make(map[string]*qtgui.QAction),
+		shortcuts: make(map[string]*qtgui.QShortcut),
+		cfgPath:   cfgPath,
+		cfg:       cfg,
 	}
 
 	// Debounced timer for persisting window geometry / splitter / view prefs.
@@ -527,35 +529,53 @@ func (w *MainWindow) wireSignals() {
 }
 
 func (w *MainWindow) wireShortcuts() {
-	bind := func(seq string, fn func()) {
-		ks := qtgui.NewQKeySequenceWithKey(seq)
-		sc := qtgui.NewQShortcutWithKeySequence(ks, w.win)
+	bind := func(id string, fn func()) {
+		sc := qtgui.NewQShortcut(w.win)
 		sc.OnActivated(fn)
+		w.shortcuts[id] = sc
 	}
-	bindTree := func(seq string, fn func()) {
-		ks := qtgui.NewQKeySequenceWithKey(seq)
-		sc := qtgui.NewQShortcutWithKeySequence(ks, w.fileTree.Widget())
+	bindTree := func(id string, fn func()) {
+		sc := qtgui.NewQShortcut(w.fileTree.Widget())
 		sc.SetContext(qtcore.WidgetShortcut)
 		sc.OnActivated(fn)
+		w.shortcuts[id] = sc
 	}
-	bind("Ctrl+L", func() {
+	bind("edit_path", func() {
 		w.pathBar.SetEditing(true)
 	})
-	bind("F5", w.Refresh)
-	bind("Ctrl+R", w.Refresh)
-	bind("Ctrl+H", func() {
+	bind("refresh", w.Refresh)
+	bind("new_file", w.promptNewFile)
+	bind("toggle_hidden", func() {
 		w.fileTree.SetShowHidden(!w.fileTree.ShowHidden())
 	})
 
 	// File operation shortcuts scoped to the tree widget so inline rename,
 	// search input, and path edit keep standard text editing shortcuts.
-	bindTree("Ctrl+C", w.CopySelected)
-	bindTree("Ctrl+X", w.CutSelected)
-	bindTree("Ctrl+V", w.Paste)
-	bindTree("Delete", w.TrashSelected)
-	bindTree("F2", func() { w.RenameSelected() })
-	bindTree("Ctrl+Z", func() { w.Undo() })
-	bindTree("Alt+Return", w.ShowProperties)
+	bindTree("copy", w.CopySelected)
+	bindTree("cut", w.CutSelected)
+	bindTree("paste", w.Paste)
+	bindTree("trash", w.TrashSelected)
+	bindTree("rename", func() { w.RenameSelected() })
+	bindTree("undo", func() { w.Undo() })
+	bindTree("properties", w.ShowProperties)
+
+	w.applyShortcuts()
+}
+
+func (w *MainWindow) applyShortcuts() {
+	for id, act := range w.acts {
+		ks := keySequence(w.cfg.Keybindings[id])
+		act.SetShortcut(ks)
+		ks.Delete()
+	}
+	for id, sc := range w.shortcuts {
+		ks := keySequence(w.cfg.Keybindings[id])
+		sc.SetKey(ks)
+		ks.Delete()
+	}
+	if w.pathBar != nil {
+		w.pathBar.SetEditShortcutHint(w.cfg.Keybindings["edit_path"])
+	}
 }
 
 // Refresh reloads the current directory and refreshes free space.

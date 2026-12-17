@@ -40,20 +40,51 @@ func (f *tipFilter) EventFilter(_ *qtcore.QObject, ev *qtcore.QEvent) bool {
 }
 
 type toolbarActionSpec struct {
-	id       string
-	label    string
-	icon     string
-	shortcut string
+	id    string
+	label string
+	icon  string
 }
 
 var toolbarActionSpecs = []toolbarActionSpec{
-	{id: "back", label: "Back", icon: icons.Back, shortcut: "Alt+Left"},
-	{id: "forward", label: "Forward", icon: icons.Forward, shortcut: "Alt+Right"},
-	{id: "up", label: "Up", icon: icons.Up, shortcut: "Alt+Up"},
-	{id: "new", label: "New", icon: icons.New, shortcut: "Ctrl+Shift+N"},
-	{id: "search", label: "Search", icon: icons.Search, shortcut: "Ctrl+F"},
-	{id: "settings", label: "Settings", icon: icons.Settings, shortcut: "Ctrl+,"},
-	{id: "quit", label: "Close", icon: icons.Quit, shortcut: "Ctrl+Q"},
+	{id: "back", label: "Back", icon: icons.Back},
+	{id: "forward", label: "Forward", icon: icons.Forward},
+	{id: "up", label: "Up", icon: icons.Up},
+	{id: "new", label: "New", icon: icons.New},
+	{id: "search", label: "Search", icon: icons.Search},
+	{id: "settings", label: "Settings", icon: icons.Settings},
+	{id: "quit", label: "Close", icon: icons.Quit},
+}
+
+type shortcutSpec struct {
+	id    string
+	label string
+}
+
+// shortcutSpecs lists every configurable action in the order shown in the
+// Settings dialog's Keyboard Shortcuts tab.
+var shortcutSpecs = []shortcutSpec{
+	{id: "back", label: "Back"},
+	{id: "forward", label: "Forward"},
+	{id: "up", label: "Up"},
+	{id: "edit_path", label: "Edit Path"},
+	{id: "refresh", label: "Refresh"},
+	{id: "new", label: "New Folder"},
+	{id: "new_file", label: "New Empty File"},
+	{id: "copy", label: "Copy"},
+	{id: "cut", label: "Cut"},
+	{id: "paste", label: "Paste"},
+	{id: "rename", label: "Rename"},
+	{id: "trash", label: "Move to Trash"},
+	{id: "undo", label: "Undo"},
+	{id: "properties", label: "Properties"},
+	{id: "search", label: "Search"},
+	{id: "toggle_hidden", label: "Show Hidden Files"},
+	{id: "settings", label: "Settings"},
+	{id: "quit", label: "Close"},
+}
+
+func keySequence(text string) *qtgui.QKeySequence {
+	return qtgui.NewQKeySequenceWithKey(text)
 }
 
 // toolbarLayout defines the exact toolbar button order, with "" as a separator.
@@ -71,9 +102,6 @@ func (w *MainWindow) makeActions() {
 		act.SetIconText(spec.label)
 		act.SetIcon(toolbarIcon(spec.icon))
 		act.SetShortcutContext(qtcore.WindowShortcut)
-		if spec.shortcut != "" {
-			act.SetShortcut(qtgui.NewQKeySequenceWithKey(spec.shortcut))
-		}
 		w.win.AddAction(act)
 		id := spec.id
 		act.OnTriggered(func(bool) { w.runAction(id) })
