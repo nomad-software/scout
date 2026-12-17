@@ -67,7 +67,8 @@ All shortcuts can be changed or cleared in **Settings → Keyboard Shortcuts**:
 | New Folder | `Ctrl+Shift+N` | Undo | `Ctrl+Z` |
 | New Empty File | *(none)* | Properties | `Alt+Return` |
 | Search | `Ctrl+F` | Show Hidden Files | `Ctrl+H` |
-| Settings | `Ctrl+,` | Close | `Ctrl+Q` |
+| Show Toolbar | `Ctrl+T` | Settings | `Ctrl+,` |
+| Close | `Ctrl+Q` | | |
 
 ## Settings
 
@@ -88,7 +89,7 @@ Open Settings from the toolbar or with `Ctrl+,`:
 
 ## Requirements
 
-`scout` runs on Linux with Qt 6 and KDE Frameworks 6 (KIO).
+Scout runs on Linux with Qt 6 and KDE Frameworks 6 (KIO).
 
 Building requires:
 

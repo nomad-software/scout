@@ -237,6 +237,16 @@ func TestToolbarAndPathBarLayout(t *testing.T) {
 		if gotH := pbWidget.Height(); gotH <= nativeH {
 			t.Errorf("path bar height = %d, want > native QLineEdit height %d", gotH, nativeH)
 		}
+		// Path bar sits above the file tree, not above the Places sidebar.
+		placesW := bridge.Widget(w.placesView.Ptr())
+		pbPos := pbWidget.MapTo(w.QMainWindow(), qtcore.QPoint{})
+		treePos := w.fileTree.Widget().MapTo(w.QMainWindow(), qtcore.QPoint{})
+		if pbPos.X < placesW.Width() {
+			t.Errorf("path bar X = %d, want >= places sidebar width %d", pbPos.X, placesW.Width())
+		}
+		if pbPos.Y >= treePos.Y {
+			t.Errorf("path bar Y = %d, want above file tree Y = %d", pbPos.Y, treePos.Y)
+		}
 
 		// Render the path bar directly to verify the native border and non-dark AlternateBase fill.
 		crumbPNG := filepath.Join(t.TempDir(), "pathbar_crumb.png")
@@ -1055,7 +1065,24 @@ func TestColumnsTabPermissionsAndAlignment(t *testing.T) {
 		if !tv.IsColumnHidden(sizeCol) || tv.IsColumnHidden(nameCol) {
 			t.Errorf("after hiding size: nameHidden=%v sizeHidden=%v", tv.IsColumnHidden(nameCol), tv.IsColumnHidden(sizeCol))
 		}
+		// Reorder Permissions before Modified, verify it persists through Settings apply and reload.
+		hdr := tv.Header()
+		hdr.MoveSection(hdr.VisualIndex(permCol), hdr.VisualIndex(modCol))
+		qutetest.Wait(20)
+		if err := w.SaveSettings(); err != nil {
+			t.Errorf("SaveSettings after reorder: %v", err)
+		}
 		s.dlg.Delete()
+
+		// Reopen Settings and apply without changing columns: Permissions order must be preserved.
+		s2 := w.newSettingsDialog()
+		if !s2.columns["permissions"].shown.IsChecked() {
+			t.Errorf("reopened Settings should have permissions checked")
+		}
+		if !s2.apply() {
+			t.Errorf("s2.apply() failed")
+		}
+		s2.dlg.Delete()
 		w.Delete()
 
 		saved, err := config.LoadFrom(cfgPath)
@@ -1063,13 +1090,16 @@ func TestColumnsTabPermissionsAndAlignment(t *testing.T) {
 			t.Errorf("LoadFrom: %v", err)
 			return
 		}
+		if len(saved.View.Columns) != 3 || saved.View.Columns[0] != "name" || saved.View.Columns[1] != "permissions" || saved.View.Columns[2] != "modified" {
+			t.Errorf("saved columns = %v, want [name permissions modified]", saved.View.Columns)
+		}
 		if saved.View.ColumnAlignment("size") != config.AlignLeft ||
 			saved.View.ColumnAlignment("modified") != config.AlignRight ||
 			saved.View.ColumnAlignment("permissions") != config.AlignRight {
 			t.Errorf("saved alignments = %+v", saved.View.ColumnAlignments)
 		}
 
-		// Reopen MainWindow and verify persisted column visibility and alignments restore.
+		// Reopen MainWindow and verify persisted column visibility, visual order, and alignments restore.
 		w2 := NewWindow(Options{
 			StartURL:   root,
 			ConfigPath: cfgPath,
@@ -1081,6 +1111,11 @@ func TestColumnsTabPermissionsAndAlignment(t *testing.T) {
 		if tv2.IsColumnHidden(nameCol) || !tv2.IsColumnHidden(sizeCol) || tv2.IsColumnHidden(modCol) || tv2.IsColumnHidden(permCol) {
 			t.Errorf("restored hidden state = (name:%v size:%v mod:%v perm:%v)",
 				tv2.IsColumnHidden(nameCol), tv2.IsColumnHidden(sizeCol), tv2.IsColumnHidden(modCol), tv2.IsColumnHidden(permCol))
+		}
+		hdr2 := tv2.Header()
+		if hdr2.VisualIndex(permCol) >= hdr2.VisualIndex(modCol) {
+			t.Errorf("restored visual order: permissions=%d modified=%d, want permissions before modified",
+				hdr2.VisualIndex(permCol), hdr2.VisualIndex(modCol))
 		}
 	})
 }

@@ -878,13 +878,15 @@ func (ft *FileTree) CapturePrefs(prefs *config.ViewSettings) {
 		prefs.ColumnWidths = make(map[string]int)
 	}
 	visibleCols := make([]string, 0, int(kiowidgets.KDirModelColumnCount))
-	for col := 0; col < int(kiowidgets.KDirModelColumnCount); col++ {
-		if !ft.view.IsColumnHidden(col) {
-			key := bridge.ColumnKey(col)
-			visibleCols = append(visibleCols, key)
-			if w := ft.view.ColumnWidth(col); w > 0 {
-				prefs.ColumnWidths[key] = w
-			}
+	for v := 0; v < header.Count(); v++ {
+		col := header.LogicalIndex(v)
+		if col < 0 || col >= int(kiowidgets.KDirModelColumnCount) || ft.view.IsColumnHidden(col) {
+			continue
+		}
+		key := bridge.ColumnKey(col)
+		visibleCols = append(visibleCols, key)
+		if w := ft.view.ColumnWidth(col); w > 0 {
+			prefs.ColumnWidths[key] = w
 		}
 	}
 	if len(visibleCols) > 0 {
@@ -1070,11 +1072,17 @@ func (ft *FileTree) applyPrefs(prefs config.ViewSettings, refitModified bool) {
 	ft.dirModel.DirLister().SetShowHiddenFiles(prefs.ShowHidden)
 
 	visible := make(map[int]bool, len(prefs.Columns)+1)
-	for _, k := range prefs.Columns {
-		visible[bridge.ColumnIndex(k)] = true
-	}
-	// The Name column must always be shown.
+	orderedCols := make([]int, 0, len(prefs.Columns)+1)
+	// The Name column must always be shown and stay first.
 	visible[int(kiowidgets.KDirModelName)] = true
+	orderedCols = append(orderedCols, int(kiowidgets.KDirModelName))
+	for _, k := range prefs.Columns {
+		col := bridge.ColumnIndex(k)
+		if !visible[col] {
+			visible[col] = true
+			orderedCols = append(orderedCols, col)
+		}
+	}
 
 	ft.trailingWidth = config.DefaultTrailingWidth
 
@@ -1098,6 +1106,18 @@ func (ft *FileTree) applyPrefs(prefs config.ViewSettings, refitModified bool) {
 					permSaved = true
 				}
 			}
+		}
+	}
+	// Restore saved visual column order (Name first, visible data columns in
+	// saved order, trailing gap always last).
+	for targetVis, col := range orderedCols {
+		if curVis := header.VisualIndex(col); curVis >= 0 && curVis != targetVis {
+			header.MoveSection(curVis, targetVis)
+		}
+	}
+	if lastVis := header.Count() - 1; lastVis >= 0 {
+		if curVis := header.VisualIndex(trailingCol); curVis >= 0 && curVis != lastVis {
+			header.MoveSection(curVis, lastVis)
 		}
 	}
 	ft.view.SetColumnHidden(trailingCol, false)

@@ -148,16 +148,12 @@ func NewWindow(opts Options) *MainWindow {
 	w.toolbar.SetVisible(cfg.UI.ShowToolbar)
 	rootLayout.AddWidget(w.toolbar)
 
-	// Full-width path bar with "/" separators (no menus) and always-visible Edit button.
-	schemes := bridge.SupportedSchemes()
-	pathBarRow := w.buildPathBar(central)
-	rootLayout.AddWidget(pathBarRow)
-
 	// Places model for the Places sidebar (recent schemes excluded).
+	schemes := bridge.SupportedSchemes()
 	w.placesMod = kiofilewidgets.NewKFilePlacesModel(win.Ptr())
 	w.placesMod.SetSupportedSchemes(schemes)
 
-	// Main splitter: Places sidebar | Right pane (search bar + expandable tree).
+	// Main splitter: Places sidebar | Right pane (path bar + search bar + expandable tree).
 	w.splitter = qtwidgets.NewQSplitterWithOrientation(qtcore.Horizontal, central)
 	w.splitter.SetObjectName("mainSplitter")
 	w.splitter.SetChildrenCollapsible(false)
@@ -182,6 +178,10 @@ func NewWindow(opts Options) *MainWindow {
 	rightLayout := qtwidgets.NewQVBoxLayout(rightPane)
 	rightLayout.SetContentsMargins(qtcore.QMargins{})
 	rightLayout.SetSpacing(0)
+
+	// Path bar sits above the file tree (not above the Places sidebar).
+	pathBarRow := w.buildPathBar(rightPane)
+	rightLayout.AddWidget(pathBarRow)
 
 	w.searchBar = w.buildSearchBar(rightPane)
 	w.searchBar.SetVisible(false)
@@ -710,6 +710,12 @@ func (w *MainWindow) wireShortcuts() {
 		if w.searchActive {
 			w.startRecursiveSearch()
 		}
+		w.scheduleSave()
+	})
+	bind("toggle_toolbar", func() {
+		w.cfg.UI.ShowToolbar = !w.cfg.UI.ShowToolbar
+		w.toolbar.SetVisible(w.cfg.UI.ShowToolbar)
+		w.scheduleSave()
 	})
 
 	// File operation shortcuts scoped to the tree/search views so inline rename,

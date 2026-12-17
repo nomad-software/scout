@@ -79,6 +79,7 @@ var shortcutSpecs = []shortcutSpec{
 	{id: "properties", label: "Properties"},
 	{id: "search", label: "Search"},
 	{id: "toggle_hidden", label: "Show Hidden Files"},
+	{id: "toggle_toolbar", label: "Show Toolbar"},
 	{id: "settings", label: "Settings"},
 	{id: "quit", label: "Close"},
 }

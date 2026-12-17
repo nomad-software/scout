@@ -550,14 +550,28 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		w.cfg.View.FoldersFirst = foldersFirst.IsChecked()
 		w.cfg.Search.MaxDepth = searchMaxDepth.Value()
 
-		cols := []string{"name"}
+		shownSet := map[string]bool{"name": true}
 		aligns := make(map[string]string, 3)
 		for _, key := range []string{"size", "modified", "permissions"} {
 			row := s.columns[key]
 			if row.shown.IsChecked() {
-				cols = append(cols, key)
+				shownSet[key] = true
 			}
 			aligns[key] = row.align.value()
+		}
+		cols := []string{"name"}
+		added := map[string]bool{"name": true}
+		for _, key := range w.cfg.View.Columns {
+			if shownSet[key] && !added[key] {
+				cols = append(cols, key)
+				added[key] = true
+			}
+		}
+		for _, key := range []string{"size", "modified", "permissions"} {
+			if shownSet[key] && !added[key] {
+				cols = append(cols, key)
+				added[key] = true
+			}
 		}
 		w.cfg.View.Columns = cols
 		w.cfg.View.ColumnAlignments = aligns

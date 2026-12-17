@@ -71,10 +71,11 @@ var DefaultKeybindings = map[string]string{
 	"trash":         "Del",
 	"undo":          "Ctrl+Z",
 	"properties":    "Alt+Return",
-	"search":        "Ctrl+F",
-	"toggle_hidden": "Ctrl+H",
-	"settings":      "Ctrl+,",
-	"quit":          "Ctrl+Q",
+	"search":         "Ctrl+F",
+	"toggle_hidden":  "Ctrl+H",
+	"toggle_toolbar": "Ctrl+T",
+	"settings":       "Ctrl+,",
+	"quit":           "Ctrl+Q",
 }
 
 // Settings holds persistent user preferences stored in ~/.config/scout/settings.json.

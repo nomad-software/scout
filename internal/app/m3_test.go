@@ -459,7 +459,22 @@ func TestKeyboardShortcutsSettingsTab(t *testing.T) {
 		})
 		defer w.Delete()
 		w.Show()
+		w.QMainWindow().ActivateWindow()
+		w.Tree().Widget().SetFocus()
 		qutetest.Wait(40)
+
+		// Toggle toolbar shortcut (default Ctrl+T) hides and restores the toolbar.
+		if got := w.shortcuts["toggle_toolbar"].Key().ToString(); got != "Ctrl+T" {
+			t.Errorf("toggle_toolbar shortcut = %q, want %q", got, "Ctrl+T")
+		}
+		qutetest.Key(w.Tree().Widget(), qtcore.Key_T, qtcore.ControlModifier)
+		if !waitUntil(func() bool { return !w.toolbar.IsVisible() }, 2*time.Second) {
+			t.Errorf("Ctrl+T did not hide toolbar")
+		}
+		qutetest.Key(w.Tree().Widget(), qtcore.Key_T, qtcore.ControlModifier)
+		if !waitUntil(func() bool { return w.toolbar.IsVisible() }, 2*time.Second) {
+			t.Errorf("second Ctrl+T did not restore toolbar")
+		}
 
 		s := w.newSettingsDialog()
 		defer s.dlg.Delete()
