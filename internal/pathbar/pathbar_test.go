@@ -92,16 +92,65 @@ func TestBreadcrumbButtonGeometry(t *testing.T) {
 		}
 
 		vpH := pb.scroll.Viewport().Height()
+		var rootBtn, homeBtn, garyBtn *qtwidgets.QToolButton
+		var sepLbl *qtwidgets.QLabel
 		for _, child := range pb.scroll.Widget().Children() {
 			if btn := qtwidgets.QToolButtonCast(child); btn != nil {
 				if btn.Height() > vpH {
 					t.Errorf("segment %q height=%d > viewport height=%d (will clip hover border)",
 						btn.Text(), btn.Height(), vpH)
 				}
-				if btn.Text() == "gary" {
+				switch btn.Text() {
+				case "/":
+					rootBtn = btn
+				case "home":
+					homeBtn = btn
+				case "gary":
+					garyBtn = btn
 					btn.SetDown(true)
 				}
 			}
+			if lbl := qtwidgets.QLabelCast(child); lbl != nil && lbl.Text() == "/" {
+				sepLbl = lbl
+			}
+		}
+
+		if rootBtn == nil || homeBtn == nil || sepLbl == nil || garyBtn == nil {
+			t.Fatalf("missing expected breadcrumb widgets (root=%v home=%v sep=%v gary=%v)", rootBtn, homeBtn, sepLbl, garyBtn)
+		}
+		if rootBtn.Geometry().X <= 0 {
+			t.Errorf("expected positive spacing before root button, got x=%d", rootBtn.Geometry().X)
+		}
+		rootRight := rootBtn.Geometry().X + rootBtn.Geometry().Width
+		if gap := homeBtn.Geometry().X - rootRight; gap < 0 {
+			t.Errorf("root button overlaps first segment: gap=%d", gap)
+		}
+		// Check visual spacing after root "/" and around separator "/" match within 1px.
+		fm := homeBtn.FontMetrics()
+		slashW := fm.HorizontalAdvance("/")
+		homeTextW := fm.HorizontalAdvance("home")
+		garyTextW := fm.HorizontalAdvance("gary")
+		fm.Delete()
+
+		rootCenter := scrollG.X + rootBtn.Geometry().X + rootBtn.Geometry().Width/2
+		homeLeft := scrollG.X + homeBtn.Geometry().X + (homeBtn.Geometry().Width-homeTextW)/2
+		homeRight := homeLeft + homeTextW
+		sepCenter := scrollG.X + sepLbl.Geometry().X + sepLbl.Geometry().Width/2
+		garyLeft := scrollG.X + garyBtn.Geometry().X + (garyBtn.Geometry().Width-garyTextW)/2
+
+		leftOfRoot := rootCenter - slashW/2 - 1 // inside 1px left border
+		rightOfRoot := homeLeft - (rootCenter + (slashW+1)/2)
+		leftOfSep := (sepCenter - slashW/2) - homeRight
+		rightOfSep := garyLeft - (sepCenter + (slashW+1)/2)
+		absDiff := func(a, b int) int {
+			if a > b {
+				return a - b
+			}
+			return b - a
+		}
+		if leftOfRoot < rightOfRoot || absDiff(rightOfRoot, leftOfSep) > 1 || absDiff(leftOfSep, rightOfSep) > 1 {
+			t.Errorf("unexpected pathbar slash spacing: leftOfRoot=%d rightOfRoot=%d leftOfSep=%d rightOfSep=%d",
+				leftOfRoot, rightOfRoot, leftOfSep, rightOfSep)
 		}
 
 		if shot := os.Getenv("FML_HOVER_SHOT"); shot != "" {

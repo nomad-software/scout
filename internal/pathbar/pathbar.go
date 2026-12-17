@@ -145,7 +145,7 @@ func New(parent qtwidgets.QWidgetLike, editIcon *qtgui.QIcon) *PathBar {
 	edit.SetFixedHeight(barH)
 
 	lay := qtwidgets.NewQHBoxLayout(edit)
-	lay.SetContentsMargins(qtcore.QMargins{Left: 6, Top: 3, Right: 4, Bottom: 3})
+	lay.SetContentsMargins(qtcore.QMargins{Left: 4, Top: 3, Right: 4, Bottom: 3})
 	lay.SetSpacing(2)
 
 	// Breadcrumb overlay: frameless transparent QScrollArea inside the native QLineEdit.
@@ -378,6 +378,27 @@ func (pb *PathBar) rebuildCrumbs() {
 		itemH = 20
 	}
 
+	// Measure one side of horizontal padding the active style gives a segment button
+	// so the root "/" and every "/" separator have equal visual whitespace on both sides.
+	probeBtn := qtwidgets.NewQToolButton(nil)
+	probeBtn.SetAutoRaise(true)
+	probeBtn.SetText("home")
+	probeFM := probeBtn.FontMetrics()
+	slashW := probeFM.HorizontalAdvance("/")
+	btnPad := (probeBtn.SizeHint().Width - probeFM.HorizontalAdvance("home")) / 2
+	probeFM.Delete()
+	probeBtn.DeleteLater()
+	if btnPad < 4 {
+		btnPad = 4
+	}
+
+	const (
+		rootHalfPad = 1 // horizontal padding on each side of "/" inside the root button
+		afterRoot   = 0 // gap between the root button and the first child segment
+		sepPad      = rootHalfPad + afterRoot
+		outerLeft   = 0 // accounts for QLineEdit border + layout left margin
+	)
+
 	segs := Segments(pb.currentURL)
 	for i, seg := range segs {
 		// Insert plain "/" text separator between non-root segments (never a menu).
@@ -385,9 +406,16 @@ func (pb *PathBar) rebuildCrumbs() {
 		if i > 0 && !strings.HasSuffix(segs[i-1].Label, "/") {
 			sep := qtwidgets.NewQLabelWithText("/", container)
 			sep.SetObjectName("pathSep")
-			sep.SetContentsMargins(qtcore.QMargins{Left: 1, Right: 1})
+			sep.SetAlignment(qtcore.AlignCenter)
+			sep.SetFixedWidth(slashW + sepPad*2)
 			sep.SetFixedHeight(itemH)
 			lay.AddWidget(sep)
+		}
+
+		if i == 0 && seg.Label == "/" {
+			if beforeRoot := btnPad + afterRoot - outerLeft; beforeRoot > 0 {
+				lay.AddSpacing(beforeRoot)
+			}
 		}
 
 		btn := qtwidgets.NewQToolButton(container)
@@ -398,9 +426,7 @@ func (pb *PathBar) rebuildCrumbs() {
 		btn.SetContextMenuPolicy(qtcore.PreventContextMenu)
 		btn.SetFixedHeight(itemH)
 		if seg.Label == "/" {
-			fm := btn.FontMetrics()
-			btn.SetFixedWidth(fm.HorizontalAdvance("/") + 10)
-			fm.Delete()
+			btn.SetFixedWidth(slashW + rootHalfPad*2)
 		}
 
 		targetURL := seg.URL
@@ -410,6 +436,10 @@ func (pb *PathBar) rebuildCrumbs() {
 			}
 		})
 		lay.AddWidget(btn)
+
+		if i == 0 && seg.Label == "/" && len(segs) > 1 {
+			lay.AddSpacing(afterRoot)
+		}
 	}
 
 	lay.AddStretch()
