@@ -202,6 +202,9 @@ func TestToolbarAndPathBarLayout(t *testing.T) {
 		if !w.pathBar.EditButton().IsVisible() {
 			t.Errorf("path bar Edit button should always be visible in breadcrumb mode")
 		}
+		if btn := w.pathBar.EditButton(); btn.Width() != btn.Height() {
+			t.Errorf("path bar Edit button size = %dx%d, want square", btn.Width(), btn.Height())
+		}
 
 		probe := qtwidgets.NewQLineEdit(nil)
 		nativeH := probe.SizeHint().Height

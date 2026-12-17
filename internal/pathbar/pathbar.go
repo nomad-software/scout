@@ -170,16 +170,16 @@ func New(parent qtwidgets.QWidgetLike, editIcon *qtgui.QIcon) *PathBar {
 	editBtn.SetCursor(arrowCursor)
 	editBtn.SetToolTip("Edit path (Ctrl+L)")
 	editBtn.SetFixedHeight(innerH)
+	btnW := innerH
 	if editIcon != nil && !editIcon.IsNull() {
 		editBtn.SetIcon(editIcon)
 		editBtn.SetIconSize(qtcore.QSize{Width: 16, Height: 16})
+		editBtn.SetFixedWidth(innerH)
 	} else {
 		editBtn.SetText("Edit")
-	}
-
-	btnW := editBtn.SizeHint().Width
-	if btnW < innerH {
-		btnW = innerH
+		if w := editBtn.SizeHint().Width; w > btnW {
+			btnW = w
+		}
 	}
 	// Reserve room on the right so typed text in edit mode never overlaps the Edit button.
 	edit.SetTextMargins(qtcore.QMargins{Right: btnW + 4})
