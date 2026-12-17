@@ -2,11 +2,11 @@ package bridge
 
 import (
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"unsafe"
 
-	"github.com/nomad-software/fml/internal/config"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiowidgets"
 	"github.com/nomad-software/qute/qtcore"
@@ -75,7 +75,8 @@ func IsExcludedScheme(urlStr string) bool {
 }
 
 // NormalizeLocationURL turns a user-provided path or KIO URL into a canonical URL string.
-// Local paths (relative or absolute) become file:// URLs; existing KIO URLs (e.g. trash:/, sftp://...) are preserved.
+// Local paths (including leading "~", relative, or absolute) become file:// URLs;
+// existing KIO URLs (e.g. trash:/, sftp://...) are preserved.
 // Trailing slashes on non-root paths are trimmed so URLs compare consistently.
 func NormalizeLocationURL(input string) string {
 	s := strings.TrimSpace(input)
@@ -85,11 +86,32 @@ func NormalizeLocationURL(input string) string {
 	if strings.Contains(s, ":/") && !strings.HasPrefix(s, "/") {
 		return trimTrailingPathSlash(s)
 	}
+	if s == "~" || strings.HasPrefix(s, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if s == "~" {
+				s = home
+			} else {
+				s = filepath.Join(home, s[2:])
+			}
+		}
+	}
 	abs, err := filepath.Abs(s)
 	if err != nil {
 		abs = filepath.Clean(s)
 	}
 	return trimTrailingPathSlash((&url.URL{Scheme: "file", Path: abs}).String())
+}
+
+// LocalPath extracts a clean local filesystem path from a file:// URL.
+func LocalPath(rawURL string) (string, bool) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "file" {
+		return "", false
+	}
+	if u.Path == "" {
+		return "/", true
+	}
+	return filepath.Clean(u.Path), true
 }
 
 func trimTrailingPathSlash(rawURL string) string {
@@ -105,62 +127,6 @@ func trimTrailingPathSlash(rawURL string) string {
 		return u.String()
 	}
 	return rawURL
-}
-
-// URLForIndex extracts the KIO URL for a single QModelIndex from a QAbstractItemModel
-// (typically KDirSortFilterProxyModel wrapping KDirModel).
-func URLForIndex(model *qtcore.QAbstractItemModel, idx *qtcore.QModelIndex) string {
-	if model == nil || idx == nil || !idx.IsValid() {
-		return ""
-	}
-	col0 := idx
-	if idx.Column() != 0 {
-		col0 = idx.SiblingAtColumn(0)
-	}
-	md := model.MimeData([]*qtcore.QModelIndex{col0})
-	if md == nil {
-		return ""
-	}
-	defer md.DeleteLater()
-	urls := md.Urls()
-	if len(urls) == 0 {
-		return ""
-	}
-	return urls[0].ToString()
-}
-
-// URLsForIndexes extracts the KIO URLs for a slice of QModelIndexes.
-func URLsForIndexes(model *qtcore.QAbstractItemModel, indexes []*qtcore.QModelIndex) []string {
-	if model == nil || len(indexes) == 0 {
-		return nil
-	}
-	col0 := make([]*qtcore.QModelIndex, 0, len(indexes))
-	for _, idx := range indexes {
-		if idx == nil || !idx.IsValid() {
-			continue
-		}
-		if idx.Column() != 0 {
-			col0 = append(col0, idx.SiblingAtColumn(0))
-		} else {
-			col0 = append(col0, idx)
-		}
-	}
-	if len(col0) == 0 {
-		return nil
-	}
-	md := model.MimeData(col0)
-	if md == nil {
-		return nil
-	}
-	defer md.DeleteLater()
-	urls := md.Urls()
-	out := make([]string, 0, len(urls))
-	for _, u := range urls {
-		if s := u.ToString(); s != "" {
-			out = append(out, s)
-		}
-	}
-	return out
 }
 
 // ColumnKey maps a KDirModel column index to its config JSON key.
@@ -205,9 +171,4 @@ func ColumnIndex(key string) int {
 	default:
 		return int(kiowidgets.KDirModelName)
 	}
-}
-
-// FormatBytes formats a byte count using binary IEC units (B, KiB, MiB, GiB, TiB).
-func FormatBytes(b uint64) string {
-	return config.FormatSize(b, config.DefaultSizeFormat)
 }

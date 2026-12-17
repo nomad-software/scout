@@ -690,9 +690,3 @@ func (w *MainWindow) showSettings() {
 		w.fileTree.Widget().SetFocus()
 	}
 }
-
-// Settings returns a copy of the current settings snapshot (used by tests).
-func (w *MainWindow) Settings() config.Settings {
-	w.captureSettings()
-	return w.cfg
-}

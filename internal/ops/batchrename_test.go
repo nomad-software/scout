@@ -121,4 +121,82 @@ func TestBuildRenameStepsHandlesChainsAndCycles(t *testing.T) {
 	if len(cSteps) != 3 {
 		t.Fatalf("cycle steps = %+v, want 3 steps (stage, move, finish)", cSteps)
 	}
+
+	// Nested child inside a renamed folder must move BEFORE the parent folder.
+	nested := BatchRenamePlan{
+		Entries: []BatchRenamePreview{
+			{Item: BatchRenameItem{URL: "file:///d/alpha", ParentURL: "file:///d", Name: "alpha", IsDir: true}, NewName: "alpha_new", Changed: true},
+			{Item: BatchRenameItem{URL: "file:///d/alpha/child.txt", ParentURL: "file:///d/alpha", Name: "child.txt"}, NewName: "child_new.txt", Changed: true},
+		},
+		ChangedCount: 2,
+	}
+	nSteps := buildRenameSteps(nested)
+	if len(nSteps) != 2 || nSteps[0].fromURL != "file:///d/alpha/child.txt" || nSteps[1].fromURL != "file:///d/alpha" {
+		t.Errorf("nested steps = %+v, want child before parent", nSteps)
+	}
+}
+
+func TestPlanBatchRenameLiteralModeAndSwappedBatch(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "a.txt"), []byte("1"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "b.txt"), []byte("2"), 0o644)
+	dirURL := "file://" + dir
+
+	// Swapping two selected files in the same batch must NOT flag "Already exists".
+	swap := PlanBatchRename([]BatchRenameItem{
+		{URL: dirURL + "/a.txt", ParentURL: dirURL, Name: "a.txt"},
+		{URL: dirURL + "/b.txt", ParentURL: dirURL, Name: "b.txt"},
+	}, BatchRenameOptions{
+		Search:        `^([ab])\.txt$`,
+		Replace:       `$1.tmp`,
+		UseRegex:      true,
+		CaseSensitive: true,
+		ReplaceAll:    true,
+	})
+	if swap.ErrorCount != 0 || swap.ChangedCount != 2 {
+		t.Errorf("batch rename errors=%d changed=%d", swap.ErrorCount, swap.ChangedCount)
+	}
+
+	// Literal mode does not interpret regex metacharacters or $1 capture groups.
+	lit := PlanBatchRename([]BatchRenameItem{
+		{URL: dirURL + "/foo.bar.txt", ParentURL: dirURL, Name: "foo.bar.txt"},
+	}, BatchRenameOptions{
+		Search:        ".",
+		Replace:       "_$1_",
+		UseRegex:      false,
+		CaseSensitive: false,
+		ReplaceAll:    false,
+	})
+	if lit.Entries[0].NewName != "foo_$1_bar.txt" {
+		t.Errorf("literal replace first = %q, want foo_$1_bar.txt", lit.Entries[0].NewName)
+	}
+
+	litAll := PlanBatchRename([]BatchRenameItem{
+		{URL: dirURL + "/Foo.FOO", ParentURL: dirURL, Name: "Foo.FOO"},
+	}, BatchRenameOptions{
+		Search:        "foo",
+		Replace:       "bar",
+		UseRegex:      false,
+		CaseSensitive: false,
+		ReplaceAll:    true,
+	})
+	if litAll.Entries[0].NewName != "bar.bar" {
+		t.Errorf("literal case-insensitive replace all = %q, want bar.bar", litAll.Entries[0].NewName)
+	}
+}
+
+func TestFileNameValidationAndJoinChildURL(t *testing.T) {
+	for _, valid := range []string{"readme.md", ".hidden", "hello world.txt"} {
+		if !IsValidFileName(valid) {
+			t.Errorf("IsValidFileName(%q) = false, want true", valid)
+		}
+	}
+	for _, invalid := range []string{"", "   ", ".", "..", "a/b", "foo\x00bar"} {
+		if IsValidFileName(invalid) {
+			t.Errorf("IsValidFileName(%q) = true, want false", invalid)
+		}
+	}
+	if got := JoinChildURL("file:///tmp/dir", "hello world.txt"); got != "file:///tmp/dir/hello%20world.txt" {
+		t.Errorf("JoinChildURL = %q", got)
+	}
 }

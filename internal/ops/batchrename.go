@@ -2,14 +2,13 @@ package ops
 
 import (
 	"fmt"
-	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"unsafe"
 
+	"github.com/nomad-software/fml/internal/bridge"
 	"github.com/nomad-software/gokio/kiocore"
 )
 
@@ -126,7 +125,7 @@ func PlanBatchRename(items []BatchRenameItem, opts BatchRenameOptions) BatchRena
 		if e.Item.ParentURL != "" {
 			destURL := JoinChildURL(e.Item.ParentURL, e.NewName)
 			if !batchSources[destURL] {
-				if localPath := batchLocalPath(destURL); localPath != "" {
+				if localPath, ok := bridge.LocalPath(destURL); ok {
 					if _, err := os.Lstat(localPath); err == nil {
 						e.Error = "Already exists"
 					}
@@ -147,8 +146,7 @@ func PlanBatchRename(items []BatchRenameItem, opts BatchRenameOptions) BatchRena
 }
 
 func validateFileName(name string) string {
-	trimmed := strings.TrimSpace(name)
-	if trimmed == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+	if !IsValidFileName(name) {
 		return "Invalid name"
 	}
 	return ""
@@ -188,18 +186,11 @@ func replaceLiteral(src, search, repl string, caseSensitive, replaceAll bool) st
 	return src[:loc[0]] + repl + src[loc[1]:]
 }
 
-func batchLocalPath(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme != "file" {
-		return ""
-	}
-	return filepath.Clean(u.Path)
-}
-
 // renameStep is one ordered atomic rename operation (fromURL -> newName in same parent).
 type renameStep struct {
 	fromURL string
 	newName string
+	staging bool
 }
 
 // buildRenameSteps orders a validated batch rename plan so:
@@ -284,14 +275,14 @@ func buildRenameSteps(plan BatchRenamePlan) []renameStep {
 			tmpName = fmt.Sprintf(".fml-batch-rename-%d-%s", tmpSeq, m.newName)
 			tmpURL = JoinChildURL(m.parentURL, tmpName)
 			if !occupied[tmpURL] {
-				if lp := batchLocalPath(tmpURL); lp == "" {
+				if lp, ok := bridge.LocalPath(tmpURL); !ok {
 					break
 				} else if _, err := os.Lstat(lp); os.IsNotExist(err) {
 					break
 				}
 			}
 		}
-		steps = append(steps, renameStep{fromURL: m.srcURL, newName: tmpName})
+		steps = append(steps, renameStep{fromURL: m.srcURL, newName: tmpName, staging: true})
 		delete(occupied, m.srcURL)
 		m.srcURL = tmpURL
 		occupied[tmpURL] = true
@@ -311,21 +302,25 @@ func BatchRename(plan BatchRenamePlan, parentWindow unsafe.Pointer, onDone func(
 		return
 	}
 
-	var runStep func(idx int, firstErr string)
-	runStep = func(idx int, firstErr string) {
+	var runStep func(idx int, succeeded int, firstErr string)
+	runStep = func(idx int, succeeded int, firstErr string) {
 		if idx >= len(steps) {
 			if onDone != nil {
-				onDone(plan.ChangedCount, firstErr)
+				onDone(succeeded, firstErr)
 			}
 			return
 		}
 		st := steps[idx]
-		Rename(st.fromURL, st.newName, parentWindow, func(_ string, errMsg string) {
-			if errMsg != "" && firstErr == "" {
-				firstErr = errMsg
+		renameURL(st.fromURL, st.newName, parentWindow, func(_ string, errMsg string) {
+			if errMsg != "" {
+				if firstErr == "" {
+					firstErr = errMsg
+				}
+			} else if !st.staging {
+				succeeded++
 			}
-			runStep(idx+1, firstErr)
+			runStep(idx+1, succeeded, firstErr)
 		})
 	}
-	runStep(0, "")
+	runStep(0, 0, "")
 }

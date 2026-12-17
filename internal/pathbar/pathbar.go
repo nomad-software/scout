@@ -117,15 +117,19 @@ type PathBar struct {
 const extraBarHeight = 4
 
 // paletteFilter tracks application palette and style changes so PathBar keeps
-// its breadcrumb background aligned with the active theme.
+// its breadcrumb background and button spacing aligned with the active theme.
 type paletteFilter struct {
 	qtcore.QObjectBase
-	onChange func()
+	onPaletteChange func()
+	onStyleChange   func()
 }
 
 func (f *paletteFilter) EventFilter(_ *qtcore.QObject, ev *qtcore.QEvent) bool {
-	if ev.Type() == qtcore.QEventApplicationPaletteChange || ev.Type() == qtcore.QEventStyleChange {
-		f.onChange()
+	switch ev.Type() {
+	case qtcore.QEventApplicationPaletteChange:
+		f.onPaletteChange()
+	case qtcore.QEventStyleChange:
+		f.onStyleChange()
 	}
 	return false
 }
@@ -201,7 +205,15 @@ func New(parent qtwidgets.QWidgetLike, editIcon *qtgui.QIcon) *PathBar {
 
 	pb.applyBreadcrumbMode()
 
-	pf := &paletteFilter{onChange: pb.RefreshPalette}
+	pf := &paletteFilter{
+		onPaletteChange: pb.RefreshPalette,
+		onStyleChange: func() {
+			pb.RefreshPalette()
+			if pb.currentURL != "" && pb.edit.Alive() {
+				pb.rebuildCrumbs()
+			}
+		},
+	}
 	qtcore.NewQObjectWith(pf, edit)
 	edit.InstallEventFilter(pf)
 
@@ -269,11 +281,6 @@ func (pb *PathBar) OnNavigate(f func(rawURL string)) {
 // OnCancel registers a callback invoked when the user presses Esc in text edit mode.
 func (pb *PathBar) OnCancel(f func()) {
 	pb.onCancel = f
-}
-
-// URL returns the currently displayed URL.
-func (pb *PathBar) URL() string {
-	return pb.currentURL
 }
 
 // IsEditing reports whether the path bar is currently in text-only edit mode.

@@ -17,8 +17,8 @@ import (
 	"github.com/nomad-software/qute"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
-	"github.com/nomad-software/qute/qutetest"
 	"github.com/nomad-software/qute/qtwidgets"
+	"github.com/nomad-software/qute/qutetest"
 )
 
 var attachOnce sync.Once
@@ -1057,6 +1057,62 @@ func TestColumnsTabPermissionsAndAlignment(t *testing.T) {
 		if tv2.IsColumnHidden(nameCol) || !tv2.IsColumnHidden(sizeCol) || tv2.IsColumnHidden(modCol) || tv2.IsColumnHidden(permCol) {
 			t.Errorf("restored hidden state = (name:%v size:%v mod:%v perm:%v)",
 				tv2.IsColumnHidden(nameCol), tv2.IsColumnHidden(sizeCol), tv2.IsColumnHidden(modCol), tv2.IsColumnHidden(permCol))
+		}
+	})
+}
+
+func TestScreenshot(t *testing.T) {
+	shotPath := os.Getenv("FML_SCREENSHOT")
+	if shotPath == "" {
+		t.Skip("set FML_SCREENSHOT to generate docs/screenshot.png")
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoRoot := filepath.Clean(filepath.Join(wd, "..", ".."))
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+	cfg := config.Default()
+	cfg.Window.Width = 1080
+	cfg.Window.Height = 680
+	cfg.Window.SidebarWidth = 210
+	cfg.UI.Theme = config.ThemeSystem
+	if err := config.SaveTo(cfgPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	qutetest.Run(t, func() {
+		attachKIO()
+		defer applyTheme(config.ThemeSystem)
+
+		w := NewWindow(Options{
+			StartURL:   repoRoot,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+		w.QMainWindow().ActivateWindow()
+
+		if !waitUntil(func() bool { return w.Tree().RowCount() >= 4 }, 5*time.Second) {
+			t.Fatalf("directory did not load (rows=%d)", w.Tree().RowCount())
+		}
+
+		// Expand internal/ so the screenshot showcases the expandable tree list view.
+		tv := w.Tree().Widget()
+		model := tv.Model()
+		for row := 0; row < model.RowCount(); row++ {
+			idx := model.Index(row, 0)
+			if name, _ := idx.Data().Value().(string); name == "internal" {
+				tv.Expand(idx)
+				waitUntil(func() bool { return model.RowCountFull(idx) >= 5 }, 5*time.Second)
+				break
+			}
+		}
+		waitUntil(func() bool { return w.hasFreeSpace }, 2*time.Second)
+		qutetest.Wait(80)
+
+		if err := qute.SaveScreenshot(w.QMainWindow(), shotPath); err != nil {
+			t.Fatalf("SaveScreenshot: %v", err)
 		}
 	})
 }

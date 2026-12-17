@@ -1,6 +1,8 @@
 package app
 
 import (
+	"os"
+
 	"github.com/nomad-software/fml/internal/config"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
@@ -33,13 +35,41 @@ func themeIndex(name string) int {
 	return 0
 }
 
-// systemStyle remembers the style the desktop gave the program at startup so
-// switching back to "Follow the system" restores it.
-var systemStyle string
+// systemStyle and systemIconTheme remember the desktop defaults at startup so
+// switching back to "Follow the system" restores them.
+var (
+	systemStyle     string
+	systemIconTheme string
+	savedIconTheme  bool
+)
 
 func rememberSystemStyle() {
 	if systemStyle == "" {
 		systemStyle = qtwidgets.QApplicationStyle().Name()
+	}
+	if !savedIconTheme {
+		systemIconTheme = qtgui.QIconThemeName()
+		savedIconTheme = true
+	}
+}
+
+func hasSystemIconTheme(name string) bool {
+	info, err := os.Stat("/usr/share/icons/" + name)
+	return err == nil && info.IsDir()
+}
+
+func applyIconTheme(themeName string) {
+	switch themeName {
+	case config.ThemeDark:
+		if (systemIconTheme == "" || systemIconTheme == "breeze" || systemIconTheme == "Breeze_Light") && hasSystemIconTheme("breeze-dark") {
+			qtgui.QIconSetThemeName("breeze-dark")
+		}
+	case config.ThemeLight:
+		if (systemIconTheme == "" || systemIconTheme == "breeze-dark") && hasSystemIconTheme("breeze") {
+			qtgui.QIconSetThemeName("breeze")
+		}
+	default:
+		qtgui.QIconSetThemeName(systemIconTheme)
 	}
 }
 
@@ -103,6 +133,7 @@ func applyTheme(name string) {
 	}
 	qtwidgets.QApplicationSetPalette(p)
 	p.Delete()
+	applyIconTheme(name)
 }
 
 type paletteColours struct {

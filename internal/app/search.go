@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"net/url"
 	"strings"
 
 	"github.com/nomad-software/fml/internal/config"
@@ -337,6 +336,29 @@ func (sv *searchResultsView) ApplyViewPrefs(prefs config.ViewSettings) {
 	sv.model.applyPrefs(prefs)
 }
 
+func (sv *searchResultsView) ClearIconCache() {
+	m := sv.model
+	if m.folderIcon != nil {
+		m.folderIcon.Delete()
+		m.folderIcon = nil
+	}
+	if m.fileIcon != nil {
+		m.fileIcon.Delete()
+		m.fileIcon = nil
+	}
+	for k, ic := range m.iconCache {
+		if ic != nil {
+			ic.Delete()
+		}
+		delete(m.iconCache, k)
+	}
+	if len(m.results) > 0 {
+		tl := m.Index(0, searchColName)
+		br := m.Index(len(m.results)-1, searchColName)
+		m.EmitDataChanged(tl, br)
+	}
+}
+
 func (sv *searchResultsView) RowCount() int {
 	return len(sv.model.results)
 }
@@ -452,15 +474,4 @@ func (sv *searchResultsView) statusSummary(p search.Progress, sizeFmt string) st
 		}
 	}
 	return b.String()
-}
-
-func localPathFromURL(rawURL string) (string, bool) {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme != "file" {
-		return "", false
-	}
-	if u.Path == "" {
-		return "/", true
-	}
-	return u.Path, true
 }

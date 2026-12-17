@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/nomad-software/fml/internal/bridge"
 	"github.com/nomad-software/gokio/kcoreaddons"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiogui"
@@ -43,7 +44,7 @@ func ShowOpenWithDialog(urls []string, parentWindow unsafe.Pointer, onError func
 	}
 	args := make([]string, 0, len(urls))
 	for _, u := range urls {
-		if p := localPathFromURL(u); p != "" {
+		if p, ok := bridge.LocalPath(u); ok {
 			args = append(args, p)
 		} else {
 			args = append(args, u)

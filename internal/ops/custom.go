@@ -1,11 +1,11 @@
 package ops
 
 import (
-	"net/url"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/nomad-software/fml/internal/bridge"
 	"github.com/nomad-software/fml/internal/config"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/qute"
@@ -96,13 +96,13 @@ func RunCustomAction(act config.CustomAction, items []*kiocore.KFileItem, dirURL
 		urls = append(urls, u)
 		if p := it.LocalPath(); p != "" {
 			paths = append(paths, p)
-		} else if p := localPathFromURL(u); p != "" {
+		} else if p, ok := bridge.LocalPath(u); ok {
 			paths = append(paths, p)
 		} else {
 			paths = append(paths, u)
 		}
 	}
-	dirPath := localPathFromURL(dirURL)
+	dirPath, _ := bridge.LocalPath(dirURL)
 	if len(items) == 0 && dirURL != "" {
 		urls = []string{dirURL}
 		if dirPath != "" {
@@ -135,14 +135,6 @@ func RunCustomAction(act config.CustomAction, items []*kiocore.KFileItem, dirURL
 		}
 		_ = c.Wait()
 	}()
-}
-
-func localPathFromURL(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme != "file" {
-		return ""
-	}
-	return u.Path
 }
 
 func hasPlaceholder(cmd string) bool {

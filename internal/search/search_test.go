@@ -137,3 +137,38 @@ func TestWalkCancellation(t *testing.T) {
 		t.Errorf("cancelled walk should return Done=false")
 	}
 }
+
+func TestWalkTruncationEmptyQueryAndCallback(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"foo_01.txt", "foo_02.txt", "foo_03.txt", "foo.txt", "my_foo_file.txt"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Empty query returns Done=true with 0 results and invokes callback once.
+	emptyCalls := 0
+	pEmpty := Walk(context.Background(), Options{RootDir: root, Query: "   "}, func(p Progress) {
+		emptyCalls++
+	})
+	if !pEmpty.Done || len(pEmpty.Results) != 0 || emptyCalls != 1 {
+		t.Errorf("empty query = %+v calls=%d", pEmpty, emptyCalls)
+	}
+
+	// MaxResults=2 truncates results while preserving highest-ranked matches (foo.txt first).
+	var last Progress
+	p := Walk(context.Background(), Options{
+		RootDir:    root,
+		Query:      "foo",
+		MaxDepth:   5,
+		MaxResults: 2,
+	}, func(upd Progress) {
+		last = upd
+	})
+	if !p.Done || !last.Done || !p.Truncated || p.TotalHits != 5 || len(p.Results) != 2 {
+		t.Fatalf("truncation result = %+v (last=%+v)", p, last)
+	}
+	if p.Results[0].Name != "foo.txt" {
+		t.Errorf("top ranked match = %q, want foo.txt", p.Results[0].Name)
+	}
+}

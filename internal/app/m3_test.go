@@ -13,8 +13,8 @@ import (
 	"github.com/nomad-software/qute"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
-	"github.com/nomad-software/qute/qutetest"
 	"github.com/nomad-software/qute/qtwidgets"
+	"github.com/nomad-software/qute/qutetest"
 )
 
 func TestRecursiveFilterBarAndKeyboardFlow(t *testing.T) {
@@ -558,6 +558,108 @@ func TestKeyboardShortcutsSettingsTab(t *testing.T) {
 		}
 		if got := w.acts["search"].Shortcut().ToString(); got != config.DefaultKeybindings["search"] {
 			t.Errorf("restored search QAction shortcut = %q, want %q", got, config.DefaultKeybindings["search"])
+		}
+	})
+}
+
+func TestHasParentURL(t *testing.T) {
+	tests := []struct {
+		u    string
+		want bool
+	}{
+		{"file:///", false},
+		{"file://///", false},
+		{"trash:/", false},
+		{"sftp://host/", false},
+		{"file:///home", true},
+		{"file:///home/gary", true},
+		{"sftp://host/var", true},
+	}
+	for _, tc := range tests {
+		if got := hasParentURL(tc.u); got != tc.want {
+			t.Errorf("hasParentURL(%q) = %v, want %v", tc.u, got, tc.want)
+		}
+	}
+}
+
+func TestSearchFolderNavigationOpenContainingAndHiddenToggle(t *testing.T) {
+	root := makeFixtureDir(t)
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+		w.QMainWindow().ActivateWindow()
+
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 3 }, 5*time.Second) {
+			t.Fatalf("expected 3 rows initially, got %d", w.Tree().RowCount())
+		}
+
+		// Search for ".hidden" with ShowHidden=false -> 0 matches; Ctrl+H reveals it live!
+		w.runAction("search")
+		w.searchInput.SetText("hidden")
+		if !waitUntil(func() bool { return w.searchActive && w.searchProg.Done }, 3*time.Second) {
+			t.Fatalf("search for hidden did not finish")
+		}
+		if w.searchView.RowCount() != 0 {
+			t.Errorf("expected 0 matches for hidden while ShowHidden=false, got %d", w.searchView.RowCount())
+		}
+		qutetest.Key(w.searchView.Widget(), qtcore.Key_H, qtcore.ControlModifier)
+		if !waitUntil(func() bool { return w.searchProg.Done && w.searchView.RowCount() == 1 }, 3*time.Second) {
+			t.Errorf("expected 1 match for .hidden after Ctrl+H, got %d", w.searchView.RowCount())
+		}
+
+		// Search for "deep.txt" and invoke "Open Containing Folder" from its context menu.
+		w.searchInput.SetText("deep.txt")
+		if !waitUntil(func() bool { return w.searchProg.Done && w.searchView.RowCount() == 1 }, 3*time.Second) {
+			t.Fatalf("search for deep.txt did not find 1 match (rows=%d)", w.searchView.RowCount())
+		}
+		res, ok := w.searchView.ResultAt(0)
+		if !ok {
+			t.Fatalf("missing search result 0")
+		}
+		w.searchView.FocusFirstItem()
+		ctxMenu := w.buildSearchContextMenu(w.searchView.SelectedKFileItems(), res)
+		var openContaining *qtgui.QAction
+		for _, a := range ctxMenu.Actions() {
+			if strings.ReplaceAll(a.Text(), "&", "") == "Open Containing Folder" {
+				openContaining = a
+				break
+			}
+		}
+		if openContaining == nil {
+			ctxMenu.Delete()
+			t.Fatalf("search context menu missing 'Open Containing Folder'")
+		}
+		openContaining.Trigger()
+		ctxMenu.Delete()
+
+		wantNested := bridge.NormalizeLocationURL(filepath.Join(root, "alpha", "nested"))
+		if !waitUntil(func() bool { return !w.searchActive && w.CurrentURL() == wantNested }, 3*time.Second) {
+			t.Errorf("Open Containing Folder: active=%v url=%q, want %q", w.searchActive, w.CurrentURL(), wantNested)
+		}
+
+		// Navigate back to root, search for folder "beta", activate it -> navigates into beta/.
+		w.Navigate(root)
+		if !waitUntil(func() bool { return w.CurrentURL() == bridge.NormalizeLocationURL(root) }, 3*time.Second) {
+			t.Fatalf("Navigate(root) failed")
+		}
+		w.runAction("search")
+		w.searchInput.SetText("beta")
+		if !waitUntil(func() bool { return w.searchActive && w.searchProg.Done && w.searchView.RowCount() == 1 }, 3*time.Second) {
+			t.Fatalf("search for beta failed (rows=%d)", w.searchView.RowCount())
+		}
+		w.searchView.FocusFirstItem()
+		qutetest.Key(w.searchView.Widget(), qtcore.Key_Return, 0)
+		wantBeta := bridge.NormalizeLocationURL(filepath.Join(root, "beta"))
+		if !waitUntil(func() bool { return !w.searchActive && w.CurrentURL() == wantBeta }, 3*time.Second) {
+			t.Errorf("activating folder in search results: active=%v url=%q, want %q", w.searchActive, w.CurrentURL(), wantBeta)
 		}
 	})
 }

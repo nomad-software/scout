@@ -45,8 +45,10 @@ func (e *iconEngine) Paint(p *qtgui.QPainter, rect qtcore.QRect, mode qtgui.QIco
 
 func (e *iconEngine) Pixmap(size qtcore.QSize, mode qtgui.QIconMode, _ qtgui.QIconState) *qtgui.QPixmap {
 	img := qtgui.NewQImageWithSize(size, qtgui.QImageFormat_ARGB32_Premultiplied)
+	defer img.Delete()
 	img.FillColor(qtgui.QColor{})
 	p := qtgui.NewQPainterOn(img)
+	defer p.Delete()
 	e.paint(p, qtcore.QRectF{Width: float64(size.Width), Height: float64(size.Height)}, mode)
 	p.End()
 	return qtgui.QPixmapFromImage(img)

@@ -186,4 +186,45 @@ func TestKeybindingsRoundTripAndClashes(t *testing.T) {
 	if !maps.Equal(got.Keybindings, want) {
 		t.Errorf("Keybindings = %+v, want %+v", got.Keybindings, want)
 	}
+	if s := (Clash{Key: "Ctrl+C", Actions: []string{"copy", "cut"}}).String(); s != "Ctrl+C (copy, cut)" {
+		t.Errorf("Clash.String = %q", s)
+	}
+}
+
+func TestLoadFromCorruptJSONAndNullKeybindings(t *testing.T) {
+	badPath := filepath.Join(t.TempDir(), "bad.json")
+	if err := os.WriteFile(badPath, []byte("{not valid json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadFrom(badPath)
+	if err == nil {
+		t.Errorf("LoadFrom corrupt JSON expected error, got nil")
+	}
+	if got.Window != Default().Window {
+		t.Errorf("corrupt JSON fallback window = %+v, want defaults", got.Window)
+	}
+
+	nullPath := filepath.Join(t.TempDir(), "null_kb.json")
+	if err := os.WriteFile(nullPath, []byte(`{"keybindings": null, "search": {"max_depth": 0}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got2, err := LoadFrom(nullPath)
+	if err != nil {
+		t.Fatalf("LoadFrom null keybindings: %v", err)
+	}
+	if !maps.Equal(got2.Keybindings, DefaultKeybindings) {
+		t.Errorf("null keybindings should restore defaults: %+v", got2.Keybindings)
+	}
+	if got2.Search.MaxDepth != DefaultSearchDepth {
+		t.Errorf("max_depth 0 = %d, want default %d", got2.Search.MaxDepth, DefaultSearchDepth)
+	}
+
+	if p, err := DefaultPath(); err != nil || filepath.Base(p) != "settings.json" {
+		t.Errorf("DefaultPath() = (%q, %v), want .../settings.json", p, err)
+	}
+
+	var empty ViewSettings
+	if empty.ColumnAlignment("size") != AlignRight || empty.ColumnAlignment("modified") != AlignLeft {
+		t.Errorf("nil ColumnAlignments fallback failed")
+	}
 }

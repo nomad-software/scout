@@ -797,3 +797,47 @@ func TestBatchRenameF2AndLivePreview(t *testing.T) {
 		}
 	})
 }
+
+func TestBatchRenameSwapCycleOnDisk(t *testing.T) {
+	root := t.TempDir()
+	aPath := filepath.Join(root, "a.txt")
+	bPath := filepath.Join(root, "b.txt")
+	if err := os.WriteFile(aPath, []byte("from-a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bPath, []byte("from-b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rootURL := bridge.NormalizeLocationURL(root)
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		plan := ops.BatchRenamePlan{
+			Entries: []ops.BatchRenamePreview{
+				{Item: ops.BatchRenameItem{URL: rootURL + "/a.txt", ParentURL: rootURL, Name: "a.txt"}, NewName: "b.txt", Changed: true},
+				{Item: ops.BatchRenameItem{URL: rootURL + "/b.txt", ParentURL: rootURL, Name: "b.txt"}, NewName: "a.txt", Changed: true},
+			},
+			ChangedCount: 2,
+		}
+		done := false
+		var gotRenamed int
+		var gotErr string
+		ops.BatchRename(plan, nil, func(renamed int, errMsg string) {
+			gotRenamed = renamed
+			gotErr = errMsg
+			done = true
+		})
+		if !waitUntil(func() bool { return done }, 5*time.Second) {
+			t.Fatalf("BatchRename swap cycle timed out")
+		}
+		if gotErr != "" || gotRenamed != 2 {
+			t.Fatalf("BatchRename swap cycle: renamed=%d err=%q", gotRenamed, gotErr)
+		}
+		aData, err1 := os.ReadFile(aPath)
+		bData, err2 := os.ReadFile(bPath)
+		if err1 != nil || err2 != nil || string(aData) != "from-b" || string(bData) != "from-a" {
+			t.Errorf("swapped contents: a=%q (%v) b=%q (%v)", string(aData), err1, string(bData), err2)
+		}
+	})
+}

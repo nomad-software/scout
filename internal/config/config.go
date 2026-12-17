@@ -192,15 +192,6 @@ func DefaultPath() (string, error) {
 	return filepath.Join(dir, "fml", "settings.json"), nil
 }
 
-// Load reads settings from DefaultPath. If the file does not exist, Default() is returned with nil error.
-func Load() (Settings, error) {
-	path, err := DefaultPath()
-	if err != nil {
-		return Default(), err
-	}
-	return LoadFrom(path)
-}
-
 // LoadFrom reads settings from path. Missing files return Default() with nil error.
 func LoadFrom(path string) (Settings, error) {
 	cfg := Default()
@@ -216,15 +207,6 @@ func LoadFrom(path string) (Settings, error) {
 	}
 	cfg.normalize()
 	return cfg, nil
-}
-
-// Save writes settings to DefaultPath atomically.
-func Save(cfg Settings) error {
-	path, err := DefaultPath()
-	if err != nil {
-		return err
-	}
-	return SaveTo(path, cfg)
 }
 
 // SaveTo writes settings as formatted JSON to path atomically.

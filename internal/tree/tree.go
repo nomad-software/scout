@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/nomad-software/fml/internal/bridge"
 	"github.com/nomad-software/fml/internal/config"
@@ -441,6 +442,18 @@ func (d *hiddenFadeDelegate) SizeHint(option *qtwidgets.QStyleOptionViewItem, in
 	return sz
 }
 
+// renameSelectionLen returns the UTF-16 code-unit length of the stem to select
+// when starting inline rename (excluding the extension for non-directory files).
+func renameSelectionLen(name string, isDir bool) int {
+	stem := name
+	if !isDir {
+		if dot := strings.LastIndex(name, "."); dot > 0 {
+			stem = name[:dot]
+		}
+	}
+	return len(utf16.Encode([]rune(stem)))
+}
+
 func (d *hiddenFadeDelegate) SetEditorData(editor *qtwidgets.QWidget, index *qtcore.QModelIndex) {
 	d.Super().SetEditorData(editor, index)
 	le := qtwidgets.QLineEditCast(editor)
@@ -448,13 +461,8 @@ func (d *hiddenFadeDelegate) SetEditorData(editor *qtwidgets.QWidget, index *qtc
 		return
 	}
 	item := d.display.itemForProxyIndex(index)
-	name := le.Text()
-	selLen := len(name)
-	if item != nil && !item.IsNull() && !item.IsDir() {
-		if dot := strings.LastIndex(name, "."); dot > 0 {
-			selLen = dot
-		}
-	}
+	isDir := item != nil && !item.IsNull() && item.IsDir()
+	selLen := renameSelectionLen(le.Text(), isDir)
 	qute.Post(func() {
 		if le.Alive() {
 			le.SetSelection(0, selLen)
@@ -659,16 +667,6 @@ func New(parent qtwidgets.QWidgetLike, prefs config.ViewSettings) *FileTree {
 // Widget returns the underlying QTreeView.
 func (ft *FileTree) Widget() *qtwidgets.QTreeView {
 	return ft.view
-}
-
-// DirModel returns the underlying KDirModel.
-func (ft *FileTree) DirModel() *kiowidgets.KDirModel {
-	return ft.dirModel
-}
-
-// CurrentURL returns the directory URL currently displayed at the tree root.
-func (ft *FileTree) CurrentURL() string {
-	return ft.currentURL
 }
 
 // OnNavigateDir registers a callback invoked when the user activates a folder (double-click or Enter).

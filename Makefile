@@ -4,7 +4,7 @@ BINARY := fml
 # halves the size of the binary.
 LDFLAGS := -s -w
 
-.PHONY: build run install test race vet clean
+.PHONY: build run install test race vet lint screenshot clean
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/fml
@@ -28,6 +28,17 @@ race:
 
 vet:
 	go vet ./...
+
+lint:
+	go vet ./...
+	staticcheck ./...
+	deadcode -test ./...
+	qute vet ./...
+
+# Draws docs/screenshot.png from a real headless window using the system theme.
+screenshot:
+	mkdir -p docs
+	QT_QPA_PLATFORMTHEME=$${QT_QPA_PLATFORMTHEME:-kde} FML_SCREENSHOT=$(CURDIR)/docs/screenshot.png go test -count=1 -timeout 5m -run '^TestScreenshot$$' ./internal/app/
 
 clean:
 	rm -f $(BINARY)

@@ -45,17 +45,8 @@ func (w *MainWindow) buildSearchContextMenu(items []*kiocore.KFileItem, clicked 
 	menu := qtwidgets.NewQMenu(w.win)
 	menu.SetObjectName("searchResultsContextMenu")
 
-	parentURL := kiocore.UpUrl(clicked.URL)
-	if parentURL != "" {
-		openFolder := menu.AddActionText("Open Containing Folder")
-		openFolder.OnTriggered(func(bool) {
-			w.closeSearch()
-			w.Navigate(parentURL)
-			w.fileTree.Widget().SetFocus()
-		})
-		menu.AddSeparator()
-	}
-
+	// Populate selection items first so addOpenWithMenu operates on an empty menu,
+	// then prepend "Open Containing Folder" at the top.
 	w.populateSelectionContextMenu(menu, items)
 	// Inline rename operates on the tree view, so disable Rename inside flat search results.
 	for _, act := range menu.Actions() {
@@ -63,6 +54,23 @@ func (w *MainWindow) buildSearchContextMenu(items []*kiocore.KFileItem, clicked 
 			act.SetEnabled(false)
 		}
 	}
+
+	if parentURL := kiocore.UpUrl(clicked.URL); parentURL != "" {
+		openFolder := qtgui.NewQActionWithText("Open Containing Folder", menu)
+		openFolder.OnTriggered(func(bool) {
+			w.closeSearch()
+			w.Navigate(parentURL)
+			w.fileTree.Widget().SetFocus()
+		})
+		if existing := menu.Actions(); len(existing) > 0 {
+			first := existing[0]
+			menu.InsertAction(first, openFolder)
+			menu.InsertSeparator(first)
+		} else {
+			menu.AddAction(openFolder)
+		}
+	}
+
 	ensureSubmenuSpacing(menu)
 	return menu
 }

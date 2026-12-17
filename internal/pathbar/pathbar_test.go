@@ -7,8 +7,8 @@ import (
 	"github.com/nomad-software/qute"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
-	"github.com/nomad-software/qute/qutetest"
 	"github.com/nomad-software/qute/qtwidgets"
+	"github.com/nomad-software/qute/qutetest"
 )
 
 func TestMain(m *testing.M) {
@@ -39,6 +39,21 @@ func TestSegmentsLocalPaths(t *testing.T) {
 			in: "trash:/",
 			want: []Segment{
 				{Label: "trash:/", URL: "trash:/"},
+			},
+		},
+		{
+			in: "sftp://gary@server/var/log",
+			want: []Segment{
+				{Label: "sftp://gary@server/", URL: "sftp://gary@server/"},
+				{Label: "var", URL: "sftp://gary@server/var"},
+				{Label: "log", URL: "sftp://gary@server/var/log"},
+			},
+		},
+		{
+			in: "smb://nas/media",
+			want: []Segment{
+				{Label: "smb://nas/", URL: "smb://nas/"},
+				{Label: "media", URL: "smb://nas/media"},
 			},
 		},
 	}
@@ -204,6 +219,70 @@ func TestFocusOutExitsEditMode(t *testing.T) {
 		}
 		if !other.HasFocus() {
 			t.Errorf("focus should remain on the newly focused widget")
+		}
+	})
+}
+
+func TestPathBarNavigationCancelAndShortcutHint(t *testing.T) {
+	qutetest.Run(t, func() {
+		win := qtwidgets.NewQWidget(nil)
+		defer win.Delete()
+		win.Resize(480, 90)
+		lay := qtwidgets.NewQVBoxLayout(win)
+
+		pb := New(win, nil)
+		lay.AddWidget(pb.Widget())
+		win.Show()
+		win.ActivateWindow()
+		qutetest.Wait(20)
+
+		pb.SetEditShortcutHint("Ctrl+G")
+		if got := pb.EditButton().ToolTip(); got != "Edit path (Ctrl+G)" {
+			t.Errorf("ToolTip = %q, want Edit path (Ctrl+G)", got)
+		}
+		pb.SetEditShortcutHint("")
+		if got := pb.EditButton().ToolTip(); got != "Edit path" {
+			t.Errorf("empty shortcut ToolTip = %q, want Edit path", got)
+		}
+
+		var navigated string
+		cancelled := 0
+		pb.OnNavigate(func(rawURL string) { navigated = rawURL })
+		pb.OnCancel(func() { cancelled++ })
+		pb.SetURL("file:///home/gary")
+		qutetest.Wait(20)
+
+		// Clicking a breadcrumb segment triggers OnNavigate with its target URL.
+		for _, child := range pb.scroll.Widget().Children() {
+			if btn := qtwidgets.QToolButtonCast(child); btn != nil && btn.Text() == "home" {
+				qutetest.Click(btn)
+				break
+			}
+		}
+		if navigated != "file:///home" {
+			t.Errorf("clicking 'home' navigated to %q, want file:///home", navigated)
+		}
+
+		// Pressing Return in edit mode exits edit mode and invokes OnNavigate.
+		pb.SetEditing(true)
+		pb.LineEdit().SetText("/var/tmp")
+		qutetest.Key(pb.LineEdit(), qtcore.Key_Return, 0)
+		if pb.IsEditing() || navigated != "/var/tmp" {
+			t.Errorf("Return in edit mode: editing=%v navigated=%q", pb.IsEditing(), navigated)
+		}
+
+		// Pressing Escape exits edit mode and invokes OnCancel.
+		pb.SetEditing(true)
+		qutetest.Key(pb.LineEdit(), qtcore.Key_Escape, 0)
+		if pb.IsEditing() || cancelled != 1 {
+			t.Errorf("Escape in edit mode: editing=%v cancelled=%d", pb.IsEditing(), cancelled)
+		}
+
+		// SetURL while editing exits edit mode.
+		pb.SetEditing(true)
+		pb.SetURL("file:///tmp")
+		if pb.IsEditing() {
+			t.Errorf("SetURL should exit edit mode")
 		}
 	})
 }

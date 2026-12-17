@@ -1,6 +1,8 @@
 package bridge
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -11,10 +13,14 @@ func TestNormalizeLocationURL(t *testing.T) {
 		want string
 	}{
 		{"/tmp/hello world", "file:///tmp/hello%20world"},
+		{"/tmp/trailing/", "file:///tmp/trailing"},
+		{"/", "file:///"},
 		{"file:///etc/hosts", "file:///etc/hosts"},
+		{"file:///etc/hosts/", "file:///etc/hosts"},
 		{"trash:/", "trash:/"},
-		{"sftp://user@host/home", "sftp://user@host/home"},
+		{"sftp://user@host/home/", "sftp://user@host/home"},
 		{"", ""},
+		{"   ", ""},
 	}
 	for _, tc := range tests {
 		got := NormalizeLocationURL(tc.in)
@@ -22,10 +28,43 @@ func TestNormalizeLocationURL(t *testing.T) {
 			t.Errorf("NormalizeLocationURL(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
+
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		wantHome := NormalizeLocationURL(home)
+		if got := NormalizeLocationURL("~"); got != wantHome {
+			t.Errorf("NormalizeLocationURL(~) = %q, want %q", got, wantHome)
+		}
+		wantSub := NormalizeLocationURL(filepath.Join(home, "Documents"))
+		if got := NormalizeLocationURL("~/Documents"); got != wantSub {
+			t.Errorf("NormalizeLocationURL(~/Documents) = %q, want %q", got, wantSub)
+		}
+	}
+}
+
+func TestLocalPath(t *testing.T) {
+	tests := []struct {
+		in     string
+		want   string
+		wantOK bool
+	}{
+		{"file:///home/gary/src", "/home/gary/src", true},
+		{"file:///tmp/hello%20world", "/tmp/hello world", true},
+		{"file:///", "/", true},
+		{"file://", "/", true},
+		{"trash:/", "", false},
+		{"sftp://host/dir", "", false},
+		{"", "", false},
+	}
+	for _, tc := range tests {
+		got, ok := LocalPath(tc.in)
+		if ok != tc.wantOK || got != tc.want {
+			t.Errorf("LocalPath(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.wantOK)
+		}
+	}
 }
 
 func TestIsExcludedScheme(t *testing.T) {
-	for _, u := range []string{"recentlyused:/files", "recentdocuments:/", "timeline:/today", "baloosearch:/?query=foo"} {
+	for _, u := range []string{"recentlyused:/files", "recentdocuments:/", "timeline:/today", "baloosearch:/?query=foo", "tags:/work", "search:/foo"} {
 		if !IsExcludedScheme(u) {
 			t.Errorf("IsExcludedScheme(%q) = false, want true", u)
 		}
@@ -37,25 +76,6 @@ func TestIsExcludedScheme(t *testing.T) {
 	}
 }
 
-func TestFormatBytes(t *testing.T) {
-	tests := []struct {
-		in   uint64
-		want string
-	}{
-		{0, "0 B"},
-		{512, "512 B"},
-		{1024, "1.0 KiB"},
-		{1536, "1.5 KiB"},
-		{1024 * 1024, "1.0 MiB"},
-		{2 * 1024 * 1024 * 1024, "2.0 GiB"},
-	}
-	for _, tc := range tests {
-		if got := FormatBytes(tc.in); got != tc.want {
-			t.Errorf("FormatBytes(%d) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}
-
 func TestColumnMappingRoundTrip(t *testing.T) {
 	keys := []string{"name", "size", "modified", "permissions", "owner", "group", "type"}
 	for _, k := range keys {
@@ -63,6 +83,12 @@ func TestColumnMappingRoundTrip(t *testing.T) {
 		if got := ColumnKey(idx); got != k {
 			t.Errorf("ColumnKey(ColumnIndex(%q)) = %q", k, got)
 		}
+	}
+	if got := ColumnKey(999); got != "name" {
+		t.Errorf("ColumnKey(999) = %q, want name", got)
+	}
+	if got := ColumnIndex("unknown"); got != ColumnIndex("name") {
+		t.Errorf("ColumnIndex(unknown) = %d, want %d", got, ColumnIndex("name"))
 	}
 	if !strings.HasPrefix(NormalizeLocationURL("."), "file:///") {
 		t.Errorf("relative path did not normalize to file:/// URL")

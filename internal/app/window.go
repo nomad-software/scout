@@ -58,11 +58,11 @@ type MainWindow struct {
 	statusLeft  *qtwidgets.QLabel
 	statusRight *qtwidgets.QLabel
 
-	cfgPath     string
-	cfg         config.Settings
-	saveTimer   *qtcore.QTimer
-	ready       bool
-	loadedURL   string
+	cfgPath        string
+	cfg            config.Settings
+	saveTimer      *qtcore.QTimer
+	ready          bool
+	loadedURL      string
 	history        []string
 	histIndex      int
 	freeSpaceID    uint64
@@ -402,7 +402,7 @@ func (w *MainWindow) onSearchTextChanged(text string) {
 		w.fileTree.SetFilter("")
 		return
 	}
-	if _, ok := localPathFromURL(w.loadedURL); ok {
+	if _, ok := bridge.LocalPath(w.loadedURL); ok {
 		w.fileTree.SetFilter("")
 		w.searchActive = true
 		w.rightStack.SetCurrentWidget(w.searchView.Widget())
@@ -449,7 +449,7 @@ func (w *MainWindow) startRecursiveSearch() {
 		return
 	}
 	query := strings.TrimSpace(w.searchInput.Text())
-	rootDir, ok := localPathFromURL(w.loadedURL)
+	rootDir, ok := bridge.LocalPath(w.loadedURL)
 	if !ok || query == "" {
 		return
 	}
@@ -537,7 +537,7 @@ func (w *MainWindow) promptName(title, label string) (string, bool) {
 	okBtn := buttons.Button(qtwidgets.QDialogButtonBoxOk)
 	okBtn.SetEnabled(false)
 	input.OnTextChanged(func(text string) {
-		okBtn.SetEnabled(strings.TrimSpace(text) != "")
+		okBtn.SetEnabled(ops.IsValidFileName(strings.TrimSpace(text)))
 	})
 	buttons.OnAccepted(func() { dlg.Accept() })
 	buttons.OnRejected(func() { dlg.Reject() })
@@ -719,6 +719,11 @@ func (w *MainWindow) wireShortcuts() {
 	bindSearch("cut", w.CutSelected)
 	bindSearch("rename", func() { w.RenameSelected() })
 	bindSearch("trash", w.TrashSelected)
+	bindSearch("undo", func() {
+		if w.Undo() && w.searchActive {
+			w.startRecursiveSearch()
+		}
+	})
 	bindSearch("properties", w.ShowProperties)
 
 	w.applyShortcuts()
@@ -924,6 +929,9 @@ func (w *MainWindow) applyTheme() {
 	if w.pathBar != nil {
 		w.pathBar.RefreshPalette()
 	}
+	if w.searchView != nil {
+		w.searchView.ClearIconCache()
+	}
 	if w.win.Alive() {
 		w.win.Update()
 	}
@@ -954,6 +962,5 @@ func hasParentURL(rawURL string) bool {
 	if err != nil {
 		return false
 	}
-	p := strings.TrimSuffix(u.Path, "/")
-	return p != "" && p != "/"
+	return strings.Trim(u.Path, "/") != ""
 }
