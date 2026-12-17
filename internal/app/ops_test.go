@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nomad-software/fml/internal/bridge"
-	"github.com/nomad-software/fml/internal/config"
-	"github.com/nomad-software/fml/internal/ops"
+	"github.com/nomad-software/scout/internal/bridge"
+	"github.com/nomad-software/scout/internal/config"
+	"github.com/nomad-software/scout/internal/ops"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiowidgets"
 	"github.com/nomad-software/qute"
@@ -378,7 +378,7 @@ func TestContextMenuAndCustomActions(t *testing.T) {
 	root := makeFixtureDir(t)
 	outFile := filepath.Join(t.TempDir(), "custom_action_out.txt")
 	cfgPath := filepath.Join(t.TempDir(), "settings.json")
-	shotDir := os.Getenv("FML_M2_SHOT_DIR")
+	shotDir := os.Getenv("SCOUT_M2_SHOT_DIR")
 
 	qutetest.Run(t, func() {
 		attachKIO()
@@ -730,7 +730,7 @@ func TestBatchRenameF2AndLivePreview(t *testing.T) {
 				t.Errorf("preview[%q] = %q, want %q", k, gotPreview[k], want)
 			}
 		}
-		if shot := os.Getenv("FML_BATCH_RENAME_SHOT"); shot != "" {
+		if shot := os.Getenv("SCOUT_BATCH_RENAME_SHOT"); shot != "" {
 			d.dlg.Show()
 			qutetest.Wait(40)
 			_ = qute.SaveScreenshot(d.dlg, shot)

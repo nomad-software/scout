@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nomad-software/fml/internal/ops"
+	"github.com/nomad-software/scout/internal/ops"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"

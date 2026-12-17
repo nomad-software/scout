@@ -8,13 +8,13 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/nomad-software/fml/internal/bridge"
-	"github.com/nomad-software/fml/internal/config"
-	"github.com/nomad-software/fml/internal/icons"
-	"github.com/nomad-software/fml/internal/ops"
-	"github.com/nomad-software/fml/internal/pathbar"
-	"github.com/nomad-software/fml/internal/search"
-	"github.com/nomad-software/fml/internal/tree"
+	"github.com/nomad-software/scout/internal/bridge"
+	"github.com/nomad-software/scout/internal/config"
+	"github.com/nomad-software/scout/internal/icons"
+	"github.com/nomad-software/scout/internal/ops"
+	"github.com/nomad-software/scout/internal/pathbar"
+	"github.com/nomad-software/scout/internal/search"
+	"github.com/nomad-software/scout/internal/tree"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiofilewidgets"
 	"github.com/nomad-software/qute"
@@ -29,7 +29,7 @@ type Options struct {
 	ConfigPath string
 }
 
-// MainWindow owns the top-level fml window and coordinates the toolbar,
+// MainWindow owns the top-level scout window and coordinates the toolbar,
 // full-path URL bar, Places sidebar, expandable tree view, inline search bar,
 // status bar, Settings dialog, and JSON config persistence.
 type MainWindow struct {
@@ -100,7 +100,7 @@ func NewWindow(opts Options) *MainWindow {
 	}
 
 	win := qtwidgets.NewQMainWindow(nil)
-	win.SetObjectName("fmlMainWindow")
+	win.SetObjectName("scoutMainWindow")
 	win.SetWindowTitle("Files")
 	win.SetMinimumSize(config.MinWindowWidth, config.MinWindowHeight)
 

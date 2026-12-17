@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nomad-software/fml/internal/bridge"
-	"github.com/nomad-software/fml/internal/config"
+	"github.com/nomad-software/scout/internal/bridge"
+	"github.com/nomad-software/scout/internal/config"
 	"github.com/nomad-software/gokio"
 	"github.com/nomad-software/gokio/kiowidgets"
 	"github.com/nomad-software/qute"
@@ -58,7 +58,7 @@ func makeFixtureDir(t *testing.T) string {
 	must(os.MkdirAll(filepath.Join(root, "beta"), 0o755))
 	must(os.WriteFile(filepath.Join(root, "alpha", "inside.txt"), []byte("hello nested"), 0o644))
 	must(os.WriteFile(filepath.Join(root, "alpha", "nested", "deep.txt"), []byte("deep"), 0o644))
-	must(os.WriteFile(filepath.Join(root, "readme.md"), []byte("# fml fixture\n"), 0o644))
+	must(os.WriteFile(filepath.Join(root, "readme.md"), []byte("# scout fixture\n"), 0o644))
 	must(os.WriteFile(filepath.Join(root, ".hidden"), []byte("secret"), 0o644))
 	return root
 }
@@ -141,9 +141,9 @@ func TestWindowListsAndExpandsFolders(t *testing.T) {
 		}
 
 		// Capture a screenshot for visual verification.
-		shotPath := os.Getenv("FML_TEST_SCREENSHOT")
+		shotPath := os.Getenv("SCOUT_TEST_SCREENSHOT")
 		if shotPath == "" {
-			shotPath = filepath.Join(t.TempDir(), "fml_m1.png")
+			shotPath = filepath.Join(t.TempDir(), "scout_m1.png")
 		}
 		qutetest.Wait(50)
 		if err := qute.SaveScreenshot(w.QMainWindow(), shotPath); err != nil {
@@ -241,7 +241,7 @@ func TestToolbarAndPathBarLayout(t *testing.T) {
 		if !w.pathBar.IsEditing() {
 			t.Errorf("clicking Edit button should switch path bar to text mode")
 		}
-		if shot := os.Getenv("FML_EDIT_SCREENSHOT"); shot != "" {
+		if shot := os.Getenv("SCOUT_EDIT_SCREENSHOT"); shot != "" {
 			qutetest.Wait(40)
 			_ = qute.SaveScreenshot(w.QMainWindow(), shot)
 		}
@@ -389,7 +389,7 @@ func TestPlacesExcludesRecentSchemes(t *testing.T) {
 
 func TestWindowRemembersSizeInJSON(t *testing.T) {
 	root := makeFixtureDir(t)
-	cfgPath := filepath.Join(t.TempDir(), "fml", "settings.json")
+	cfgPath := filepath.Join(t.TempDir(), "scout", "settings.json")
 
 	qutetest.Run(t, func() {
 		attachKIO()
@@ -486,7 +486,7 @@ func TestSearchBarAndSettingsDialog(t *testing.T) {
 			t.Errorf("modified date = %q, want 12h format 02 Jan 2006 3:04:05 PM (err=%v)", gotDate, err)
 		}
 
-		if shot := os.Getenv("FML_HIDDEN_SCREENSHOT"); shot != "" {
+		if shot := os.Getenv("SCOUT_HIDDEN_SCREENSHOT"); shot != "" {
 			qutetest.Wait(40)
 			_ = qute.SaveScreenshot(w.QMainWindow(), shot)
 		}
@@ -853,7 +853,7 @@ func TestColumnsTabPermissionsAndAlignment(t *testing.T) {
 	}
 
 	cfgPath := filepath.Join(t.TempDir(), "settings.json")
-	shotPath := os.Getenv("FML_COLUMNS_SHOT")
+	shotPath := os.Getenv("SCOUT_COLUMNS_SHOT")
 
 	qutetest.Run(t, func() {
 		attachKIO()
@@ -1062,9 +1062,9 @@ func TestColumnsTabPermissionsAndAlignment(t *testing.T) {
 }
 
 func TestScreenshot(t *testing.T) {
-	shotPath := os.Getenv("FML_SCREENSHOT")
+	shotPath := os.Getenv("SCOUT_SCREENSHOT")
 	if shotPath == "" {
-		t.Skip("set FML_SCREENSHOT to generate docs/screenshot.png")
+		t.Skip("set SCOUT_SCREENSHOT to generate docs/screenshot.png")
 	}
 	wd, err := os.Getwd()
 	if err != nil {

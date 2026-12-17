@@ -31,7 +31,7 @@ func SortFilterProxy(p unsafe.Pointer) *qtcore.QSortFilterProxyModel {
 }
 
 // excludedSchemes lists KIO schemes that represent recent items or desktop search
-// virtual folders that fml intentionally does not support.
+// virtual folders that scout intentionally does not support.
 var excludedSchemes = map[string]bool{
 	"recentlyused":    true,
 	"recentdocuments": true,
@@ -65,7 +65,7 @@ func SupportedSchemes() []string {
 	return out
 }
 
-// IsExcludedScheme reports whether urlStr uses a scheme intentionally unsupported by fml (such as recentlyused:/).
+// IsExcludedScheme reports whether urlStr uses a scheme intentionally unsupported by scout (such as recentlyused:/).
 func IsExcludedScheme(urlStr string) bool {
 	u, err := url.Parse(urlStr)
 	if err != nil {

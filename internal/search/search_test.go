@@ -22,9 +22,9 @@ func TestSubstringMatchAndRanking(t *testing.T) {
 	}
 
 	// Exact/prefix basename match must outrank mid-name or parent-path substring match.
-	sExact, ok1 := Match("main.go", "main.go", "cmd/fml/main.go")
-	sPrefix, ok2 := Match("main", "main.go", "cmd/fml/main.go")
-	sMiddle, ok3 := Match("main", "domain.go", "cmd/fml/domain.go")
+	sExact, ok1 := Match("main.go", "main.go", "scout/main.go")
+	sPrefix, ok2 := Match("main", "main.go", "scout/main.go")
+	sMiddle, ok3 := Match("main", "domain.go", "scout/domain.go")
 	sPath, ok4 := Match("main", "readme.md", "main/readme.md")
 	if !ok1 || !ok2 || !ok3 || !ok4 {
 		t.Fatalf("expected all to match (%v %v %v %v)", ok1, ok2, ok3, ok4)

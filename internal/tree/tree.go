@@ -6,8 +6,8 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/nomad-software/fml/internal/bridge"
-	"github.com/nomad-software/fml/internal/config"
+	"github.com/nomad-software/scout/internal/bridge"
+	"github.com/nomad-software/scout/internal/config"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiofilewidgets"
 	"github.com/nomad-software/gokio/kiowidgets"

@@ -77,7 +77,7 @@ var DefaultKeybindings = map[string]string{
 	"quit":          "Ctrl+Q",
 }
 
-// Settings holds persistent user preferences stored in ~/.config/fml/settings.json.
+// Settings holds persistent user preferences stored in ~/.config/scout/settings.json.
 type Settings struct {
 	Window        WindowSettings    `json:"window"`
 	View          ViewSettings      `json:"view"`
@@ -183,13 +183,13 @@ func Default() Settings {
 	}
 }
 
-// DefaultPath returns $XDG_CONFIG_HOME/fml/settings.json (defaulting to ~/.config/fml/settings.json).
+// DefaultPath returns $XDG_CONFIG_HOME/scout/settings.json (defaulting to ~/.config/scout/settings.json).
 func DefaultPath() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "fml", "settings.json"), nil
+	return filepath.Join(dir, "scout", "settings.json"), nil
 }
 
 // LoadFrom reads settings from path. Missing files return Default() with nil error.

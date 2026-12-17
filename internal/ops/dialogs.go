@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/nomad-software/fml/internal/bridge"
+	"github.com/nomad-software/scout/internal/bridge"
 	"github.com/nomad-software/gokio/kcoreaddons"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiogui"

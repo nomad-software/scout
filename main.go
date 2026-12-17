@@ -6,7 +6,7 @@ import (
 	"log"
 	"os"
 
-	"github.com/nomad-software/fml/internal/app"
+	"github.com/nomad-software/scout/internal/app"
 	"github.com/nomad-software/gokio"
 	"github.com/nomad-software/qute"
 )
@@ -14,7 +14,7 @@ import (
 func main() {
 	shot := flag.String("screenshot", "", "render the window to this PNG and exit")
 	dumpTree := flag.Bool("tree", false, "with -screenshot, also print the Qt object tree")
-	configPath := flag.String("config", "", "override settings JSON path (defaults to ~/.config/fml/settings.json)")
+	configPath := flag.String("config", "", "override settings JSON path (defaults to ~/.config/scout/settings.json)")
 	flag.Parse()
 
 	if *shot != "" && os.Getenv("QT_QPA_PLATFORM") == "" {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nomad-software/fml/internal/config"
+	"github.com/nomad-software/scout/internal/config"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtwidgets"
 )
@@ -169,7 +169,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	s := &settingsDialog{}
 	dlg := qtwidgets.NewQDialog(w.win)
 	s.dlg = dlg
-	dlg.SetObjectName("fmlSettingsDialog")
+	dlg.SetObjectName("scoutSettingsDialog")
 	dlg.SetWindowTitle("Settings")
 
 	root := qtwidgets.NewQVBoxLayout(dlg)

@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nomad-software/fml/internal/config"
-	"github.com/nomad-software/fml/internal/search"
+	"github.com/nomad-software/scout/internal/config"
+	"github.com/nomad-software/scout/internal/search"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"

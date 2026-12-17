@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nomad-software/fml/internal/config"
+	"github.com/nomad-software/scout/internal/config"
 )
 
 // DefaultMaxResults caps the number of ranked results kept per recursive search.

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/nomad-software/fml/internal/icons"
+	"github.com/nomad-software/scout/internal/icons"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qtsvg"
@@ -16,7 +16,7 @@ import (
 func toolbarIcon(name string) *qtgui.QIcon {
 	data, err := icons.SVG(name)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "fml:", err)
+		fmt.Fprintln(os.Stderr, "scout:", err)
 		return qtgui.NewQIcon()
 	}
 	return qtgui.NewQIconWithIconEngine(newIconEngine(name, data))

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nomad-software/fml/internal/config"
+	"github.com/nomad-software/scout/internal/config"
 	"github.com/nomad-software/qute"
 	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qtwidgets"
@@ -103,7 +103,7 @@ func TestThemesAreWhole(t *testing.T) {
 func TestThemeSwitchingAndSettingsTab(t *testing.T) {
 	root := makeFixtureDir(t)
 	cfgPath := filepath.Join(t.TempDir(), "settings.json")
-	shotDir := os.Getenv("FML_THEME_SHOT_DIR")
+	shotDir := os.Getenv("SCOUT_THEME_SHOT_DIR")
 
 	qutetest.Run(t, func() {
 		attachKIO()

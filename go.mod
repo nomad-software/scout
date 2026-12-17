@@ -1,4 +1,4 @@
-module github.com/nomad-software/fml
+module github.com/nomad-software/scout
 
 go 1.26.0
 

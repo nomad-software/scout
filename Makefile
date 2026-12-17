@@ -1,4 +1,4 @@
-BINARY := fml
+BINARY := scout
 
 # -s -w leaves out the symbol table and debug information, which roughly
 # halves the size of the binary.
@@ -7,7 +7,7 @@ LDFLAGS := -s -w
 .PHONY: build run install test race vet lint screenshot clean
 
 build:
-	go build -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/fml
+	go build -ldflags "$(LDFLAGS)" -o $(BINARY) .
 
 run: build
 	./$(BINARY)
@@ -15,7 +15,7 @@ run: build
 # Installs the program where Go puts programs ($GOBIN, or else $GOPATH/bin), to run
 # from any folder if that is on the path.
 install:
-	go install -ldflags "$(LDFLAGS)" ./cmd/fml
+	go install -ldflags "$(LDFLAGS)" .
 
 test:
 	go test -timeout 5m ./...
@@ -38,7 +38,7 @@ lint:
 # Draws docs/screenshot.png from a real headless window using the system theme.
 screenshot:
 	mkdir -p docs
-	QT_QPA_PLATFORMTHEME=$${QT_QPA_PLATFORMTHEME:-kde} FML_SCREENSHOT=$(CURDIR)/docs/screenshot.png go test -count=1 -timeout 5m -run '^TestScreenshot$$' ./internal/app/
+	QT_QPA_PLATFORMTHEME=$${QT_QPA_PLATFORMTHEME:-kde} SCOUT_SCREENSHOT=$(CURDIR)/docs/screenshot.png go test -count=1 -timeout 5m -run '^TestScreenshot$$' ./internal/app/
 
 clean:
 	rm -f $(BINARY)

@@ -1,7 +1,7 @@
 package app
 
 import (
-	"github.com/nomad-software/fml/internal/icons"
+	"github.com/nomad-software/scout/internal/icons"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qtwidgets"
@@ -111,7 +111,7 @@ func (w *MainWindow) makeActions() {
 
 func (w *MainWindow) makeToolbar(parent qtwidgets.QWidgetLike) *qtwidgets.QToolBar {
 	tb := qtwidgets.NewQToolBarWithTitleWith(&toolbarWidget{}, "Toolbar", parent)
-	tb.SetObjectName("fmlToolbar")
+	tb.SetObjectName("scoutToolbar")
 	tb.SetMovable(false)
 	tb.SetFloatable(false)
 	tb.SetToolButtonStyle(qtcore.ToolButtonTextUnderIcon)

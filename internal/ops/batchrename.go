@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/nomad-software/fml/internal/bridge"
+	"github.com/nomad-software/scout/internal/bridge"
 	"github.com/nomad-software/gokio/kiocore"
 )
 
@@ -272,7 +272,7 @@ func buildRenameSteps(plan BatchRenamePlan) []renameStep {
 		var tmpName, tmpURL string
 		for {
 			tmpSeq++
-			tmpName = fmt.Sprintf(".fml-batch-rename-%d-%s", tmpSeq, m.newName)
+			tmpName = fmt.Sprintf(".scout-batch-rename-%d-%s", tmpSeq, m.newName)
 			tmpURL = JoinChildURL(m.parentURL, tmpName)
 			if !occupied[tmpURL] {
 				if lp, ok := bridge.LocalPath(tmpURL); !ok {

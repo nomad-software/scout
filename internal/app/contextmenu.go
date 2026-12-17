@@ -3,9 +3,9 @@ package app
 import (
 	"strings"
 
-	"github.com/nomad-software/fml/internal/config"
-	"github.com/nomad-software/fml/internal/ops"
-	"github.com/nomad-software/fml/internal/search"
+	"github.com/nomad-software/scout/internal/config"
+	"github.com/nomad-software/scout/internal/ops"
+	"github.com/nomad-software/scout/internal/search"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiowidgets"
 	"github.com/nomad-software/qute/qtcore"

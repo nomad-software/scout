@@ -9,7 +9,7 @@ import (
 )
 
 func TestLoadFromMissingReturnsDefaults(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "fml", "settings.json")
+	path := filepath.Join(t.TempDir(), "scout", "settings.json")
 	cfg, err := LoadFrom(path)
 	if err != nil {
 		t.Fatalf("LoadFrom missing file: %v", err)
@@ -33,7 +33,7 @@ func TestLoadFromMissingReturnsDefaults(t *testing.T) {
 }
 
 func TestSaveAndLoadRoundTrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "fml", "settings.json")
+	path := filepath.Join(t.TempDir(), "scout", "settings.json")
 	want := Default()
 	want.Window.Width = 1440
 	want.Window.Height = 900

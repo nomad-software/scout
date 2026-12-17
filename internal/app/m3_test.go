@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nomad-software/fml/internal/bridge"
-	"github.com/nomad-software/fml/internal/config"
+	"github.com/nomad-software/scout/internal/bridge"
+	"github.com/nomad-software/scout/internal/config"
 	"github.com/nomad-software/gokio/kiowidgets"
 	"github.com/nomad-software/qute"
 	"github.com/nomad-software/qute/qtcore"
@@ -476,7 +476,7 @@ func TestKeyboardShortcutsSettingsTab(t *testing.T) {
 		if h := s.dlg.Height(); h > 520 {
 			t.Errorf("settings dialog height = %d, want compact fit (<= 520)", h)
 		}
-		if shot := os.Getenv("FML_SETTINGS_SHOT"); shot != "" {
+		if shot := os.Getenv("SCOUT_SETTINGS_SHOT"); shot != "" {
 			_ = qute.SaveScreenshot(s.dlg, shot)
 		}
 

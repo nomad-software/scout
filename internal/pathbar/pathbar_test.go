@@ -168,7 +168,7 @@ func TestBreadcrumbButtonGeometry(t *testing.T) {
 				leftOfRoot, rightOfRoot, leftOfSep, rightOfSep)
 		}
 
-		if shot := os.Getenv("FML_HOVER_SHOT"); shot != "" {
+		if shot := os.Getenv("SCOUT_HOVER_SHOT"); shot != "" {
 			qutetest.Wait(20)
 			_ = qute.SaveScreenshot(win, shot)
 		}

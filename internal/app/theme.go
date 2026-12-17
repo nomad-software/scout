@@ -3,7 +3,7 @@ package app
 import (
 	"os"
 
-	"github.com/nomad-software/fml/internal/config"
+	"github.com/nomad-software/scout/internal/config"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qtwidgets"
