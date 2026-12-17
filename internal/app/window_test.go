@@ -167,8 +167,8 @@ func TestToolbarAndPathBarLayout(t *testing.T) {
 		defer w.Delete()
 		w.Show()
 
-		if got := w.QMainWindow().WindowTitle(); got != "Scout" {
-			t.Errorf("window title = %q, want %q", got, "Scout")
+		if want := filepath.Base(root); w.QMainWindow().WindowTitle() != want {
+			t.Errorf("window title = %q, want %q", w.QMainWindow().WindowTitle(), want)
 		}
 		if winIcon := w.QMainWindow().WindowIcon(); winIcon.IsNull() {
 			t.Errorf("main window icon is null, want Scout app icon")
@@ -179,6 +179,20 @@ func TestToolbarAndPathBarLayout(t *testing.T) {
 			t.Errorf("application window icon is null, want Scout app icon")
 		} else {
 			appIcon.Delete()
+		}
+
+		// Navigating to a subfolder and root updates the window title accordingly.
+		w.Navigate(filepath.Join(root, "alpha"))
+		if got := w.QMainWindow().WindowTitle(); got != "alpha" {
+			t.Errorf("subfolder window title = %q, want %q", got, "alpha")
+		}
+		w.Navigate("/")
+		if got := w.QMainWindow().WindowTitle(); got != "/" {
+			t.Errorf("root window title = %q, want %q", got, "/")
+		}
+		w.Navigate(root)
+		if got, want := w.QMainWindow().WindowTitle(), filepath.Base(root); got != want {
+			t.Errorf("restored window title = %q, want %q", got, want)
 		}
 
 		// Verify toolbar buttons exist in notepad style (32x32, text under icon).
@@ -1125,4 +1139,21 @@ func TestScreenshot(t *testing.T) {
 			t.Fatalf("SaveScreenshot: %v", err)
 		}
 	})
+}
+
+func TestWindowTitle(t *testing.T) {
+	cases := map[string]string{
+		"file:///usr/share/doc":  "doc",
+		"file:///":               "/",
+		"trash:/":                "trash:/",
+		"trash:/old/folder":      "folder",
+		"sftp://host/srv/scout":  "scout",
+		"sftp://host/":           "sftp://host/",
+		"":                       "Scout",
+	}
+	for raw, want := range cases {
+		if got := windowTitle(raw); got != want {
+			t.Errorf("windowTitle(%q) = %q, want %q", raw, got, want)
+		}
+	}
 }

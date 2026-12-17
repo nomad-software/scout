@@ -94,7 +94,8 @@ type SearchSettings struct {
 
 // UISettings stores user interface preferences.
 type UISettings struct {
-	Theme string `json:"theme,omitempty"`
+	Theme       string `json:"theme,omitempty"`
+	ShowToolbar bool   `json:"show_toolbar"`
 }
 
 // WindowSettings stores main window geometry and layout sizes.
@@ -167,7 +168,8 @@ func Default() Settings {
 			},
 		},
 		UI: UISettings{
-			Theme: ThemeSystem,
+			Theme:       ThemeSystem,
+			ShowToolbar: true,
 		},
 		Search: SearchSettings{
 			MaxDepth: DefaultSearchDepth,

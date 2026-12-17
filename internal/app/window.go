@@ -102,7 +102,7 @@ func NewWindow(opts Options) *MainWindow {
 
 	win := qtwidgets.NewQMainWindow(nil)
 	win.SetObjectName("scoutMainWindow")
-	win.SetWindowTitle(desktop.DisplayName)
+	win.SetWindowTitle(windowTitle(startURL))
 	icon := appIcon()
 	win.SetWindowIcon(icon)
 	// Dialogs inherit their window icon from the application.
@@ -145,6 +145,7 @@ func NewWindow(opts Options) *MainWindow {
 
 	// Main toolbar placed inside central (same pattern as notepad).
 	w.toolbar = w.makeToolbar(central)
+	w.toolbar.SetVisible(cfg.UI.ShowToolbar)
 	rootLayout.AddWidget(w.toolbar)
 
 	// Full-width path bar with "/" separators (no menus) and always-visible Edit button.
@@ -863,6 +864,7 @@ func (w *MainWindow) loadLocation(u string) {
 	}
 	u = bridge.NormalizeLocationURL(u)
 	w.loadedURL = u
+	w.win.SetWindowTitle(windowTitle(u))
 	w.pathBar.SetURL(u)
 	w.stopRecursiveSearch()
 	if w.searchBar != nil && w.searchBar.IsVisible() {
@@ -961,6 +963,16 @@ func (w *MainWindow) captureSettings() {
 		w.cfg.Window.SidebarWidth = sizes[0]
 	}
 	w.fileTree.CapturePrefs(&w.cfg.View)
+}
+
+// windowTitle returns the title for the main window at rawURL: the current
+// folder name (the last segment of the path bar), or "/" at the filesystem
+// root.
+func windowTitle(rawURL string) string {
+	if segs := pathbar.Segments(rawURL); len(segs) > 0 {
+		return segs[len(segs)-1].Label
+	}
+	return desktop.DisplayName
 }
 
 func hasParentURL(rawURL string) bool {

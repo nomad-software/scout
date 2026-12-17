@@ -495,6 +495,29 @@ func TestKeyboardShortcutsSettingsTab(t *testing.T) {
 		if !s.tabs.Widget(4).IsAncestorOf(s.shortcutEdits["search"].AsQWidget()) {
 			t.Errorf("search shortcut edit is not inside the Keyboard Shortcuts tab")
 		}
+		if !s.tabs.Widget(3).IsAncestorOf(s.showToolbar.AsQWidget()) {
+			t.Errorf("showToolbar checkbox is not inside the User interface tab")
+		}
+		if !s.showToolbar.IsChecked() || !w.toolbar.IsVisible() {
+			t.Errorf("toolbar should be shown by default (checked=%v visible=%v)", s.showToolbar.IsChecked(), w.toolbar.IsVisible())
+		}
+
+		// Hiding the toolbar via User interface settings hides it immediately and persists.
+		s.showToolbar.SetChecked(false)
+		if !s.apply() {
+			t.Fatalf("apply() failed when hiding toolbar")
+		}
+		if w.toolbar.IsVisible() {
+			t.Errorf("toolbar still visible after unchecking Show the toolbar")
+		}
+		if savedTB, err := config.LoadFrom(cfgPath); err != nil || savedTB.UI.ShowToolbar {
+			t.Errorf("saved ShowToolbar = %v (err=%v), want false", savedTB.UI.ShowToolbar, err)
+		}
+		// Re-show the toolbar so subsequent checks match defaults.
+		s.showToolbar.SetChecked(true)
+		if !s.apply() || !w.toolbar.IsVisible() {
+			t.Errorf("toolbar should be visible again after re-checking Show the toolbar")
+		}
 
 		// Change both a toolbar action shortcut (search) and a QShortcut (refresh), then apply.
 		ksSearch := keySequence("Ctrl+Shift+F")

@@ -69,6 +69,7 @@ type settingsDialog struct {
 	customActions    []config.CustomAction
 	refreshActions   func(selectRow int)
 	theme            *qtwidgets.QComboBox
+	showToolbar      *qtwidgets.QCheckBox
 	shortcutEdits    map[string]*qtwidgets.QKeySequenceEdit
 	restoreShortcuts *qtwidgets.QPushButton
 	apply            func() bool
@@ -494,7 +495,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	uiPage := qtwidgets.NewQWidget(nil)
 	ul := qtwidgets.NewQVBoxLayout(uiPage)
 
-	_, af := settingsSection(ul, "Appearance")
+	_, wf := settingsSection(ul, "Window")
 	themeLabels := make([]string, len(themes))
 	themeValues := make([]string, len(themes))
 	for i, t := range themes {
@@ -504,7 +505,12 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	themeChoice := newChoice(themeLabels, themeValues, cfg.UI.Theme)
 	themeChoice.box.SetObjectName("settingsTheme")
 	s.theme = themeChoice.box
-	af.AddRowText("Theme:", themeChoice.box)
+	wf.AddRowText("Theme:", themeChoice.box)
+
+	showToolbar := checkBox("Show the toolbar", cfg.UI.ShowToolbar)
+	showToolbar.SetObjectName("settingsShowToolbar")
+	s.showToolbar = showToolbar
+	wf.AddRowText("", showToolbar)
 
 	ul.AddStretch()
 
@@ -562,6 +568,10 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		w.cfg.UI.Theme = themeChoice.value()
 		if themeChanged {
 			w.applyTheme()
+		}
+		w.cfg.UI.ShowToolbar = showToolbar.IsChecked()
+		if w.toolbar != nil {
+			w.toolbar.SetVisible(w.cfg.UI.ShowToolbar)
 		}
 
 		w.applyShortcuts()

@@ -21,7 +21,7 @@ func TestLoadFromMissingReturnsDefaults(t *testing.T) {
 	if cfg.View.SortColumn != def.View.SortColumn || cfg.View.SortOrder != def.View.SortOrder {
 		t.Errorf("sort = (%q, %q), want (%q, %q)", cfg.View.SortColumn, cfg.View.SortOrder, def.View.SortColumn, def.View.SortOrder)
 	}
-	if cfg.UI != def.UI {
+	if cfg.UI != def.UI || !cfg.UI.ShowToolbar {
 		t.Errorf("ui = %+v, want %+v", cfg.UI, def.UI)
 	}
 	if cfg.Search != def.Search || cfg.Search.MaxDepth != DefaultSearchDepth {
@@ -48,6 +48,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	want.View.ColumnAlignments["modified"] = AlignRight
 	want.View.ColumnAlignments["permissions"] = AlignRight
 	want.UI.Theme = ThemeDark
+	want.UI.ShowToolbar = false
 	want.Search.MaxDepth = 8
 	want.CustomActions = []CustomAction{
 		{Name: "Open in VS Code", Command: "code", Target: CustomActionAll},
@@ -217,6 +218,9 @@ func TestLoadFromCorruptJSONAndNullKeybindings(t *testing.T) {
 	}
 	if got2.Search.MaxDepth != DefaultSearchDepth {
 		t.Errorf("max_depth 0 = %d, want default %d", got2.Search.MaxDepth, DefaultSearchDepth)
+	}
+	if !got2.UI.ShowToolbar {
+		t.Errorf("missing show_toolbar should default to true")
 	}
 
 	if p, err := DefaultPath(); err != nil || filepath.Base(p) != "settings.json" {
