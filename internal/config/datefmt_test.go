@@ -18,16 +18,26 @@ func TestFormatTime(t *testing.T) {
 		{"%Y-%m-%d %-I:%M %p", "2026-12-05 7:08 PM"},
 		{"%d %b %Y %-I:%M %P", "05 Dec 2026 7:08 pm"},
 		{"%-d/%-m/%y %H:%M %%", "5/12/26 19:08 %"},
+		{"%A %a %B %h %e %-H %k %l %-M %-S %Z %z", "Saturday Sat December Dec  5 19 19  7 8 9 UTC +0000"},
+		{"%F %T %r %R %q %-q %", "2026-12-05 19:08:09 07:08:09 PM 19:08 %q %-q %"},
 		// Standard Qt/Unicode date tokens
 		{"yyyy-MM-dd HH:mm:ss", "2026-12-05 19:08:09"},
 		{"dd/MM/yyyy HH:mm", "05/12/2026 19:08"},
 		{"DD/MM/YYYY h:mm AP", "05/12/2026 7:08 PM"},
 		{"d MMM yyyy hh:mm:ss ap", "5 Dec 2026 07:08:09 pm"},
+		{"dddd ddd DDDD DDD MMMM M yy YY D H m s SS A a", "Saturday Sat Saturday Sat December 12 26 26 5 19 8 9 09 PM pm"},
+		{"yyyy-MM-dd 'at' HH:mm ''", "2026-12-05 at 19:08 '"},
 	}
 	for _, tc := range tests {
 		if got := FormatTime(sample, tc.fmt); got != tc.want {
 			t.Errorf("FormatTime(%q) = %q, want %q", tc.fmt, got, tc.want)
 		}
+	}
+
+	// Midnight hour exercises %l == 12 branch.
+	midnight := time.Date(2026, time.January, 1, 0, 5, 0, 0, time.UTC)
+	if got := FormatTime(midnight, "%l:%M %p"); got != "12:05 AM" {
+		t.Errorf("midnight %%l = %q, want %q", got, "12:05 AM")
 	}
 }
 

@@ -9,10 +9,24 @@ import (
 	"github.com/nomad-software/gokio/kcoreaddons"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiowidgets"
+	"github.com/nomad-software/scout/internal/bridge"
 )
 
 // kjobKilledError matches KJob::KilledJobError (user cancelled an operation).
 const kjobKilledError = 1
+
+// attachUiDelegate binds KDE's default auto-handling UI delegate to job so
+// overwrite/conflict/launch dialogs are parented to parentWindow.
+func attachUiDelegate(job interface {
+	SetUiDelegate(kcoreaddons.KJobUiDelegateLike)
+}, parentWindow unsafe.Pointer) {
+	if parentWindow == nil {
+		return
+	}
+	if ui := kiocore.CreateDefaultJobUiDelegateWithFlag(kcoreaddons.KJobUiDelegateAutoHandlingEnabled, parentWindow); ui != nil {
+		job.SetUiDelegate(ui)
+	}
+}
 
 // JoinChildURL appends name as a child segment of dirURL.
 func JoinChildURL(dirURL, name string) string {
@@ -21,6 +35,7 @@ func JoinChildURL(dirURL, name string) string {
 		return strings.TrimRight(dirURL, "/") + "/" + url.PathEscape(name)
 	}
 	u.Path = path.Join(u.Path, name)
+	u.RawPath = ""
 	return u.String()
 }
 
@@ -111,18 +126,14 @@ func renameURL(oldURL, newName string, parentWindow unsafe.Pointer, onDone func(
 		return nil
 	}
 	target := JoinChildURL(parent, newName)
-	if target == oldURL {
+	if bridge.NormalizeLocationURL(target) == bridge.NormalizeLocationURL(oldURL) {
 		if onDone != nil {
 			onDone(target, "")
 		}
 		return nil
 	}
 	job := kiocore.MoveAs(oldURL, target)
-	if parentWindow != nil {
-		if ui := kiocore.CreateDefaultJobUiDelegateWithFlag(kcoreaddons.KJobUiDelegateAutoHandlingEnabled, parentWindow); ui != nil {
-			job.SetUiDelegate(ui)
-		}
-	}
+	attachUiDelegate(job, parentWindow)
 	kiowidgets.FileUndoManagerSelf().RecordJob(kiowidgets.FileUndoManagerRename, []string{oldURL}, target, job)
 	job.OnResult(func(j *kcoreaddons.KJob) {
 		if onDone == nil {

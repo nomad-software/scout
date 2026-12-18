@@ -68,6 +68,8 @@ func Segments(rawURL string) []Segment {
 		segURL := *u
 		segURL.Path = accPath
 		segURL.RawPath = ""
+		segURL.RawQuery = ""
+		segURL.Fragment = ""
 		out = append(out, Segment{
 			Label: part,
 			URL:   segURL.String(),
@@ -399,12 +401,7 @@ func (pb *PathBar) rebuildCrumbs() {
 		btnPad = 4
 	}
 
-	const (
-		rootHalfPad = 1 // horizontal padding on each side of "/" inside the root button
-		afterRoot   = 0 // gap between the root button and the first child segment
-		sepPad      = rootHalfPad + afterRoot
-		outerLeft   = 0 // accounts for QLineEdit border + layout left margin
-	)
+	const rootHalfPad = 1 // horizontal padding on each side of "/" inside the root button
 
 	segs := Segments(pb.currentURL)
 	for i, seg := range segs {
@@ -414,15 +411,13 @@ func (pb *PathBar) rebuildCrumbs() {
 			sep := qtwidgets.NewQLabelWithText("/", container)
 			sep.SetObjectName("pathSep")
 			sep.SetAlignment(qtcore.AlignCenter)
-			sep.SetFixedWidth(slashW + sepPad*2)
+			sep.SetFixedWidth(slashW + rootHalfPad*2)
 			sep.SetFixedHeight(itemH)
 			lay.AddWidget(sep)
 		}
 
-		if i == 0 && seg.Label == "/" {
-			if beforeRoot := btnPad + afterRoot - outerLeft; beforeRoot > 0 {
-				lay.AddSpacing(beforeRoot)
-			}
+		if i == 0 && seg.Label == "/" && btnPad > 0 {
+			lay.AddSpacing(btnPad)
 		}
 
 		btn := qtwidgets.NewQToolButton(container)
@@ -443,10 +438,6 @@ func (pb *PathBar) rebuildCrumbs() {
 			}
 		})
 		lay.AddWidget(btn)
-
-		if i == 0 && seg.Label == "/" && len(segs) > 1 {
-			lay.AddSpacing(afterRoot)
-		}
 	}
 
 	lay.AddStretch()

@@ -71,6 +71,12 @@ func BuildCustomCommand(command string, paths, urls []string, dirPath string) (s
 			firstURL = urls[0]
 		}
 		expanded := expandPlaceholders(cmd, firstPath, paths, firstURL, urls, dirPath)
+		if usesPositionalArgs(cmd) {
+			args := make([]string, 0, 3+len(paths))
+			args = append(args, "-c", expanded, "--")
+			args = append(args, paths...)
+			return shell, args
+		}
 		return shell, []string{"-c", expanded}
 	}
 
@@ -111,7 +117,11 @@ func RunCustomAction(act config.CustomAction, items []*kiocore.KFileItem, dirURL
 			paths = []string{dirURL}
 		}
 	} else if len(items) == 1 && items[0] != nil && !items[0].IsNull() {
-		if p := items[0].LocalPath(); p != "" {
+		p := items[0].LocalPath()
+		if p == "" {
+			p, _ = bridge.LocalPath(items[0].Url())
+		}
+		if p != "" {
 			if items[0].IsDir() {
 				dirPath = p
 			} else {

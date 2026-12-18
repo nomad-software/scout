@@ -56,6 +56,14 @@ func TestSegmentsLocalPaths(t *testing.T) {
 				{Label: "media", URL: "smb://nas/media"},
 			},
 		},
+		{
+			in: "sftp://nas/var/log?foo=1#frag",
+			want: []Segment{
+				{Label: "sftp://nas/", URL: "sftp://nas/"},
+				{Label: "var", URL: "sftp://nas/var"},
+				{Label: "log", URL: "sftp://nas/var/log"},
+			},
+		},
 	}
 
 	for _, tc := range tests {
@@ -283,6 +291,12 @@ func TestPathBarNavigationCancelAndShortcutHint(t *testing.T) {
 		pb.SetURL("file:///tmp")
 		if pb.IsEditing() {
 			t.Errorf("SetURL should exit edit mode")
+		}
+
+		// RefreshPalette updates breadcrumb palette safely without entering edit mode.
+		pb.RefreshPalette()
+		if pb.IsEditing() {
+			t.Errorf("RefreshPalette should not enter edit mode")
 		}
 	})
 }

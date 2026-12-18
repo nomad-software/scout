@@ -307,6 +307,16 @@ func (s *Settings) normalize() {
 	}
 	if s.View.ColumnWidths == nil {
 		s.View.ColumnWidths = def.View.ColumnWidths
+	} else {
+		for k, w := range s.View.ColumnWidths {
+			if w <= 0 {
+				if dw, ok := def.View.ColumnWidths[k]; ok {
+					s.View.ColumnWidths[k] = dw
+				} else {
+					delete(s.View.ColumnWidths, k)
+				}
+			}
+		}
 	}
 	s.View.ColumnWidths["trailing"] = DefaultTrailingWidth
 	if s.View.ColumnAlignments == nil {
@@ -324,11 +334,8 @@ func (s *Settings) normalize() {
 	default:
 		s.UI.Theme = def.UI.Theme
 	}
-	if s.Search.MaxDepth <= 0 {
-		s.Search.MaxDepth = def.Search.MaxDepth
-	}
 	if s.Search.MaxDepth < MinSearchDepth {
-		s.Search.MaxDepth = MinSearchDepth
+		s.Search.MaxDepth = def.Search.MaxDepth
 	}
 	if s.Search.MaxDepth > MaxSearchDepth {
 		s.Search.MaxDepth = MaxSearchDepth

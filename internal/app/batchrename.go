@@ -22,7 +22,6 @@ type batchRenameDialog struct {
 	previewTable  *qtwidgets.QTableWidget
 	renameBtn     *qtwidgets.QPushButton
 	items         []ops.BatchRenameItem
-	currentItems  []*qtwidgets.QTableWidgetItem
 	newNameItems  []*qtwidgets.QTableWidgetItem
 	plan          ops.BatchRenamePlan
 	normalFont    *qtgui.QFont
@@ -150,13 +149,11 @@ func (w *MainWindow) newBatchRenameDialog(kitems []*kiocore.KFileItem) *batchRen
 	hdr.Viewport().InstallEventFilter(noTips)
 
 	d.previewTable = table
-	d.currentItems = make([]*qtwidgets.QTableWidgetItem, len(items))
 	d.newNameItems = make([]*qtwidgets.QTableWidgetItem, len(items))
 	for i, it := range items {
 		cur := qtwidgets.NewQTableWidgetItemWithText(it.Name)
 		cur.SetFlags(qtcore.ItemIsEnabled)
 		table.SetItem(i, 0, cur)
-		d.currentItems[i] = cur
 
 		nxt := qtwidgets.NewQTableWidgetItemWithText(it.Name)
 		nxt.SetFlags(qtcore.ItemIsEnabled)
@@ -296,11 +293,7 @@ func (w *MainWindow) showBatchRename(items []*kiocore.KFileItem) bool {
 		if d.dlg.Alive() {
 			d.dlg.DeleteLater()
 		}
-		if w.searchActive && w.searchView != nil && w.searchView.Widget().Alive() {
-			w.searchView.Widget().SetFocus()
-		} else if w.fileTree != nil && w.fileTree.Widget().Alive() {
-			w.fileTree.Widget().SetFocus()
-		}
+		w.focusActiveView()
 	}()
 
 	if d.dlg.Exec() != int(qtwidgets.QDialogAccepted) || !d.canApply() {

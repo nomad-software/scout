@@ -199,4 +199,82 @@ func TestFileNameValidationAndJoinChildURL(t *testing.T) {
 	if got := JoinChildURL("file:///tmp/dir", "hello world.txt"); got != "file:///tmp/dir/hello%20world.txt" {
 		t.Errorf("JoinChildURL = %q", got)
 	}
+	if got := JoinChildURL("file:///tmp/my%20dir/", "sub file.txt"); got != "file:///tmp/my%20dir/sub%20file.txt" {
+		t.Errorf("JoinChildURL encoded parent = %q", got)
+	}
+}
+
+func TestPlanBatchRenameFallbackParentAndNormalizedURLs(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "existing.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirURL := "file://" + dir
+
+	// Empty ParentURL should still detect disk collisions via parentURLOf.
+	clash := PlanBatchRename([]BatchRenameItem{
+		{URL: dirURL + "/a.txt", ParentURL: "", Name: "a.txt"},
+	}, BatchRenameOptions{Search: "a", Replace: "existing", ReplaceAll: true})
+	if clash.ErrorCount != 1 || clash.Entries[0].Error != "Already exists" {
+		t.Errorf("fallback parent disk collision = %+v", clash.Entries[0])
+	}
+
+	// Trailing slashes on directory URLs in batchSources must not cause false "Already exists".
+	subA := filepath.Join(dir, "dir_a")
+	subB := filepath.Join(dir, "dir_b")
+	if err := os.MkdirAll(subA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(subB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dup := PlanBatchRename([]BatchRenameItem{
+		{URL: dirURL + "/dir_a/", ParentURL: dirURL + "/", Name: "dir_a", IsDir: true},
+		{URL: dirURL + "/dir_b/", ParentURL: dirURL + "/", Name: "dir_b", IsDir: true},
+	}, BatchRenameOptions{
+		Search:        `^dir_a$`,
+		Replace:       "dir_b",
+		UseRegex:      true,
+		CaseSensitive: true,
+		ReplaceAll:    true,
+	})
+	if dup.ErrorCount != 1 || dup.Entries[0].Error != "Duplicate name" {
+		t.Errorf("duplicate normalized dirs = %+v, want 1 Duplicate name error", dup.Entries)
+	}
+
+	// Trailing slashes on directory URLs in batchSources must not cause false "Already exists"
+	// when chaining dir_a -> dir_a_2 and dir_a_2 -> dir_a_2_2.
+	subA2 := filepath.Join(dir, "dir_a_2")
+	if err := os.MkdirAll(subA2, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	chainDirs := PlanBatchRename([]BatchRenameItem{
+		{URL: dirURL + "/dir_a/", ParentURL: dirURL + "/", Name: "dir_a", IsDir: true},
+		{URL: dirURL + "/dir_a_2/", ParentURL: dirURL + "/", Name: "dir_a_2", IsDir: true},
+	}, BatchRenameOptions{
+		Search:        "dir_a",
+		Replace:       "dir_a_2",
+		UseRegex:      false,
+		CaseSensitive: true,
+		ReplaceAll:    false,
+	})
+	if chainDirs.ErrorCount != 0 || chainDirs.ChangedCount != 2 {
+		t.Errorf("chainDirs normalized = errors:%d changed:%d (%+v)", chainDirs.ErrorCount, chainDirs.ChangedCount, chainDirs.Entries)
+	}
+
+	if got := parentURLOf("file:///"); got != "" {
+		t.Errorf("parentURLOf(file:///) = %q, want empty", got)
+	}
+	if got := parentURLOf("file:///a.txt"); got != "file:///" {
+		t.Errorf("parentURLOf(file:///a.txt) = %q, want file:///", got)
+	}
+	if got := parentURLOf("sftp://host/home/user/doc.txt"); got != "sftp://host/home/user" {
+		t.Errorf("parentURLOf(sftp) = %q", got)
+	}
 }

@@ -2,14 +2,15 @@ package ops
 
 import (
 	"fmt"
+	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
 	"unsafe"
 
 	"github.com/nomad-software/scout/internal/bridge"
-	"github.com/nomad-software/gokio/kiocore"
 )
 
 // BatchRenameItem describes one selected file or directory for batch renaming.
@@ -74,13 +75,24 @@ func PlanBatchRename(items []BatchRenameItem, opts BatchRenameOptions) BatchRena
 			plan.PatternError = msg
 			return plan
 		}
+	} else if !opts.CaseSensitive {
+		re = regexp.MustCompile("(?i)" + regexp.QuoteMeta(opts.Search))
 	}
 
-	// Track all original URLs in the batch so chained/swapped renames between
-	// selected items are not flagged as "already exists on disk".
+	// Track normalized parent and original URLs in the batch so chained/swapped
+	// renames between selected items are not flagged as "already exists on disk".
+	parents := make([]string, len(items))
 	batchSources := make(map[string]bool, len(items))
-	for _, it := range items {
-		batchSources[it.URL] = true
+	for i, it := range items {
+		normURL := bridge.NormalizeLocationURL(it.URL)
+		if normURL != "" {
+			batchSources[normURL] = true
+		}
+		parent := bridge.NormalizeLocationURL(it.ParentURL)
+		if parent == "" {
+			parent = parentURLOf(normURL)
+		}
+		parents[i] = parent
 	}
 
 	// Compute transformed names and detect invalid names.
@@ -99,7 +111,7 @@ func PlanBatchRename(items []BatchRenameItem, opts BatchRenameOptions) BatchRena
 				newName = replaceFirstRegex(re, e.Item.Name, opts.Replace)
 			}
 		} else {
-			newName = replaceLiteral(e.Item.Name, opts.Search, opts.Replace, opts.CaseSensitive, opts.ReplaceAll)
+			newName = replaceLiteral(e.Item.Name, opts.Search, opts.Replace, re, opts.ReplaceAll)
 		}
 		e.NewName = newName
 		e.Changed = newName != e.Item.Name
@@ -108,7 +120,7 @@ func PlanBatchRename(items []BatchRenameItem, opts BatchRenameOptions) BatchRena
 				e.Error = errMsg
 			}
 		}
-		targetCounts[targetKey(e.Item.ParentURL, e.NewName)]++
+		targetCounts[targetKey(parents[i], e.NewName)]++
 	}
 
 	// Detect collisions among targets in the same parent folder or with existing
@@ -118,12 +130,12 @@ func PlanBatchRename(items []BatchRenameItem, opts BatchRenameOptions) BatchRena
 		if !e.Changed || e.Error != "" {
 			continue
 		}
-		if targetCounts[targetKey(e.Item.ParentURL, e.NewName)] > 1 {
+		if targetCounts[targetKey(parents[i], e.NewName)] > 1 {
 			e.Error = "Duplicate name"
 			continue
 		}
-		if e.Item.ParentURL != "" {
-			destURL := JoinChildURL(e.Item.ParentURL, e.NewName)
+		if parents[i] != "" {
+			destURL := bridge.NormalizeLocationURL(JoinChildURL(parents[i], e.NewName))
 			if !batchSources[destURL] {
 				if localPath, ok := bridge.LocalPath(destURL); ok {
 					if _, err := os.Lstat(localPath); err == nil {
@@ -161,29 +173,45 @@ func replaceFirstRegex(re *regexp.Regexp, src, repl string) string {
 	return src[:loc[0]] + string(expanded) + src[loc[1]:]
 }
 
-func replaceLiteral(src, search, repl string, caseSensitive, replaceAll bool) string {
+func replaceLiteral(src, search, repl string, ciRe *regexp.Regexp, replaceAll bool) string {
 	if search == "" {
 		return src
 	}
-	if caseSensitive {
+	if ciRe == nil {
 		if replaceAll {
 			return strings.ReplaceAll(src, search, repl)
 		}
 		return strings.Replace(src, search, repl, 1)
 	}
-	// Case-insensitive literal replacement via quoted regex without $ expansion.
-	re, err := regexp.Compile("(?i)" + regexp.QuoteMeta(search))
-	if err != nil {
-		return src
-	}
+	// Case-insensitive literal replacement via precompiled quoted regex without $ expansion.
 	if replaceAll {
-		return re.ReplaceAllLiteralString(src, repl)
+		return ciRe.ReplaceAllLiteralString(src, repl)
 	}
-	loc := re.FindStringIndex(src)
+	loc := ciRe.FindStringIndex(src)
 	if loc == nil {
 		return src
 	}
 	return src[:loc[0]] + repl + src[loc[1]:]
+}
+
+// parentURLOf returns the normalized parent URL of rawURL without calling KIO.
+func parentURLOf(rawURL string) string {
+	u, err := url.Parse(bridge.NormalizeLocationURL(rawURL))
+	if err != nil || u.Scheme == "" {
+		return ""
+	}
+	if u.Path == "" || u.Path == "/" {
+		return ""
+	}
+	parent := path.Dir(strings.TrimRight(u.Path, "/"))
+	if parent == "." {
+		parent = "/"
+	}
+	u.Path = parent
+	u.RawPath = ""
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
 }
 
 // renameStep is one ordered atomic rename operation (fromURL -> newName in same parent).
@@ -211,23 +239,24 @@ func buildRenameSteps(plan BatchRenamePlan) []renameStep {
 		if !e.Changed || e.Error != "" {
 			continue
 		}
-		parent := e.Item.ParentURL
+		srcURL := bridge.NormalizeLocationURL(e.Item.URL)
+		parent := bridge.NormalizeLocationURL(e.Item.ParentURL)
 		if parent == "" {
-			parent = kiocore.UpUrl(e.Item.URL)
+			parent = parentURLOf(srcURL)
 		}
 		if parent == "" {
 			continue
 		}
-		dstURL := JoinChildURL(parent, e.NewName)
-		if dstURL == e.Item.URL {
+		dstURL := bridge.NormalizeLocationURL(JoinChildURL(parent, e.NewName))
+		if dstURL == srcURL {
 			continue
 		}
 		pending = append(pending, pendingMove{
-			srcURL:    e.Item.URL,
+			srcURL:    srcURL,
 			dstURL:    dstURL,
 			parentURL: parent,
 			newName:   e.NewName,
-			depth:     strings.Count(e.Item.URL, "/"),
+			depth:     strings.Count(srcURL, "/"),
 		})
 	}
 	if len(pending) == 0 {
@@ -315,6 +344,14 @@ func BatchRename(plan BatchRenamePlan, parentWindow unsafe.Pointer, onDone func(
 			if errMsg != "" {
 				if firstErr == "" {
 					firstErr = errMsg
+				}
+				if st.staging {
+					// A cycle staging rename failed; continuing would collide
+					// with the still-occupied source or reference a missing temp name.
+					if onDone != nil {
+						onDone(succeeded, firstErr)
+					}
+					return
 				}
 			} else if !st.staging {
 				succeeded++

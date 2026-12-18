@@ -59,10 +59,13 @@ func Walk(ctx context.Context, opts Options, onUpdate func(Progress)) Progress {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if ctx.Err() != nil {
+		return Progress{Done: false}
+	}
 	query := PrepareQuery(opts.Query)
 	if opts.RootDir == "" || query == "" {
 		p := Progress{Done: true}
-		if onUpdate != nil && ctx.Err() == nil {
+		if onUpdate != nil {
 			onUpdate(p)
 		}
 		return p
@@ -77,7 +80,10 @@ func Walk(ctx context.Context, opts Options, onUpdate func(Progress)) Progress {
 		maxResults = DefaultMaxResults
 	}
 
-	rootClean := filepath.Clean(opts.RootDir)
+	rootClean, absErr := filepath.Abs(opts.RootDir)
+	if absErr != nil {
+		rootClean = filepath.Clean(opts.RootDir)
+	}
 	var results []Result
 	totalHits := 0
 	dirty := false

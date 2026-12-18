@@ -15,11 +15,7 @@ func Drop(dropEvent unsafe.Pointer, destDirURL string, parentWindow unsafe.Point
 		return nil
 	}
 	job := kiowidgets.DropWithDropJobFlag(dropEvent, destDirURL, kiowidgets.ExcludePluginsActions)
-	if parentWindow != nil {
-		if ui := kiocore.CreateDefaultJobUiDelegateWithFlag(kcoreaddons.KJobUiDelegateAutoHandlingEnabled, parentWindow); ui != nil {
-			job.SetUiDelegate(ui)
-		}
-	}
+	attachUiDelegate(job, parentWindow)
 	job.OnCopyJobStarted(func(copyJob *kiocore.CopyJob) {
 		if copyJob != nil && copyJob.Alive() {
 			kiowidgets.FileUndoManagerSelf().RecordCopyJob(copyJob)

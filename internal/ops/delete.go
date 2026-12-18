@@ -14,11 +14,7 @@ func Trash(urls []string, parentWindow unsafe.Pointer, confirm kiocore.AskUserAc
 		return nil
 	}
 	job := kiowidgets.NewDeleteOrTrashJobWithUrls(urls, kiocore.AskUserActionInterfaceTrash, confirm, parentWindow)
-	if parentWindow != nil {
-		if ui := kiocore.CreateDefaultJobUiDelegateWithFlag(kcoreaddons.KJobUiDelegateAutoHandlingEnabled, parentWindow); ui != nil {
-			job.SetUiDelegate(ui)
-		}
-	}
+	attachUiDelegate(job, parentWindow)
 	job.OnResult(func(j *kcoreaddons.KJob) {
 		if onDone == nil {
 			return

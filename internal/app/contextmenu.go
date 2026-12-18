@@ -45,9 +45,15 @@ func (w *MainWindow) buildSearchContextMenu(items []*kiocore.KFileItem, clicked 
 	menu := qtwidgets.NewQMenu(w.win)
 	menu.SetObjectName("searchResultsContextMenu")
 
+	parentURL := kiocore.UpUrl(clicked.URL)
+	defaultDir := parentURL
+	if defaultDir == "" {
+		defaultDir = w.loadedURL
+	}
+
 	// Populate selection items first so addOpenWithMenu operates on an empty menu,
 	// then prepend "Open Containing Folder" at the top.
-	w.populateSelectionContextMenu(menu, items)
+	w.populateSelectionContextMenu(menu, items, defaultDir)
 	// Inline rename operates on the tree view, so disable Rename inside flat search results.
 	for _, act := range menu.Actions() {
 		if act.Text() == "Rename" {
@@ -55,7 +61,7 @@ func (w *MainWindow) buildSearchContextMenu(items []*kiocore.KFileItem, clicked 
 		}
 	}
 
-	if parentURL := kiocore.UpUrl(clicked.URL); parentURL != "" {
+	if parentURL != "" {
 		openFolder := qtgui.NewQActionWithText("Open Containing Folder", menu)
 		openFolder.OnTriggered(func(bool) {
 			w.closeSearch()
@@ -85,7 +91,7 @@ func (w *MainWindow) buildContextMenu(items []*kiocore.KFileItem) *qtwidgets.QMe
 		return menu
 	}
 
-	w.populateSelectionContextMenu(menu, items)
+	w.populateSelectionContextMenu(menu, items, w.fileTree.TargetDirURL())
 	ensureSubmenuSpacing(menu)
 	return menu
 }
@@ -125,7 +131,7 @@ func (w *MainWindow) populateEmptyContextMenu(menu *qtwidgets.QMenu) {
 	})
 }
 
-func (w *MainWindow) populateSelectionContextMenu(menu *qtwidgets.QMenu, items []*kiocore.KFileItem) {
+func (w *MainWindow) populateSelectionContextMenu(menu *qtwidgets.QMenu, items []*kiocore.KFileItem, defaultDirURL string) {
 	w.addOpenWithMenu(menu, items)
 	menu.AddSeparator()
 
@@ -135,14 +141,14 @@ func (w *MainWindow) populateSelectionContextMenu(menu *qtwidgets.QMenu, items [
 	copyAct := menu.AddActionText("Copy")
 	copyAct.OnTriggered(func(bool) { w.CopySelected() })
 
-	pasteTarget := w.fileTree.TargetDirURL()
-	pasteLabel, canPaste := ops.PasteLabel(pasteTarget)
-	if len(items) == 1 && items[0].IsDir() {
+	pasteTarget := defaultDirURL
+	isSingleFolder := len(items) == 1 && items[0].IsDir()
+	if isSingleFolder {
 		pasteTarget = items[0].Url()
-		pasteLabel, canPaste = ops.PasteLabel(pasteTarget)
-		if pasteLabel == "Paste" {
-			pasteLabel = "Paste Into Folder"
-		}
+	}
+	pasteLabel, canPaste := ops.PasteLabel(pasteTarget)
+	if isSingleFolder && pasteLabel == "Paste" {
+		pasteLabel = "Paste Into Folder"
 	}
 	pasteAct := menu.AddActionText(pasteLabel)
 	pasteAct.SetEnabled(canPaste)

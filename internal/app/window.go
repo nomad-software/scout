@@ -62,6 +62,7 @@ type MainWindow struct {
 	cfgPath        string
 	cfg            config.Settings
 	saveTimer      *qtcore.QTimer
+	undoDisconnect func()
 	ready          bool
 	loadedURL      string
 	history        []string
@@ -247,7 +248,34 @@ func (w *MainWindow) Show() {
 
 // Delete destroys the main window and all parented child widgets/models.
 func (w *MainWindow) Delete() {
-	w.win.Delete()
+	w.cancelSearch()
+	if w.saveTimer != nil && w.saveTimer.Alive() {
+		w.saveTimer.Stop()
+	}
+	w.disconnectUndo()
+	if w.searchView != nil {
+		w.searchView.Cleanup()
+	}
+	if w.win != nil && w.win.Alive() {
+		w.win.Delete()
+	}
+}
+
+func (w *MainWindow) disconnectUndo() {
+	if w.undoDisconnect != nil {
+		w.undoDisconnect()
+		w.undoDisconnect = nil
+	}
+}
+
+func (w *MainWindow) focusActiveView() {
+	if w.searchActive && w.searchView != nil && w.searchView.Widget().Alive() {
+		w.searchView.Widget().SetFocus()
+		return
+	}
+	if w.fileTree != nil && w.fileTree.Widget().Alive() {
+		w.fileTree.Widget().SetFocus()
+	}
 }
 
 // Tree returns the expandable FileTree component.
@@ -520,9 +548,7 @@ func (w *MainWindow) promptName(title, label string) (string, bool) {
 		if dlg.Alive() {
 			dlg.DeleteLater()
 		}
-		if w.fileTree != nil && w.fileTree.Widget().Alive() {
-			w.fileTree.Widget().SetFocus()
-		}
+		w.focusActiveView()
 	}()
 	dlg.SetWindowTitle(title)
 	dlg.SetMinimumWidth(420)
@@ -569,9 +595,7 @@ func (w *MainWindow) promptNewFolder() {
 		return
 	}
 	ops.CreateFolder(targetDir, name, func(_ string, errMsg string) {
-		if errMsg != "" && w.win.Alive() {
-			w.win.StatusBar().ShowMessageFull(errMsg, 5000)
-		}
+		w.showError(errMsg)
 	})
 }
 
@@ -585,9 +609,7 @@ func (w *MainWindow) promptNewFile() {
 		return
 	}
 	ops.CreateEmptyFile(targetDir, name, func(_ string, errMsg string) {
-		if errMsg != "" && w.win.Alive() {
-			w.win.StatusBar().ShowMessageFull(errMsg, 5000)
-		}
+		w.showError(errMsg)
 	})
 }
 
@@ -597,7 +619,7 @@ func (w *MainWindow) wireSignals() {
 		w.fileTree.Widget().SetFocus()
 	})
 	w.pathBar.OnCancel(func() {
-		w.fileTree.Widget().SetFocus()
+		w.focusActiveView()
 	})
 
 	w.placesView.OnPlaceActivated(func(u string) {
@@ -611,11 +633,7 @@ func (w *MainWindow) wireSignals() {
 		w.Navigate(u)
 	})
 	w.fileTree.OnOpenFile(func(item *kiocore.KFileItem) {
-		ops.OpenURL(item.Url(), w.win.Ptr(), func(errMsg string) {
-			if w.win.Alive() {
-				w.win.StatusBar().ShowMessageFull(errMsg, 5000)
-			}
-		})
+		ops.OpenURL(item.Url(), w.win.Ptr(), w.showError)
 	})
 	w.fileTree.OnStatus(func(st tree.Status) {
 		w.updateStatus(st)
@@ -649,11 +667,7 @@ func (w *MainWindow) wireSignals() {
 			w.fileTree.Widget().SetFocus()
 			return
 		}
-		ops.OpenURL(r.URL, w.win.Ptr(), func(errMsg string) {
-			if w.win.Alive() {
-				w.win.StatusBar().ShowMessageFull(errMsg, 5000)
-			}
-		})
+		ops.OpenURL(r.URL, w.win.Ptr(), w.showError)
 	}
 	w.searchView.onEscape = func() {
 		w.closeSearch()
@@ -674,9 +688,16 @@ func (w *MainWindow) wireSignals() {
 		w.scheduleSave()
 	})
 
+	w.undoDisconnect = ops.OnUndoFinished(func() {
+		if w.searchActive && w.win.Alive() {
+			w.startRecursiveSearch()
+		}
+	})
+
 	w.win.OverrideCloseEvent(func(super func(*qtgui.QCloseEvent), e *qtgui.QCloseEvent) {
 		w.cancelSearch()
 		w.saveTimer.Stop()
+		w.disconnectUndo()
 		_ = w.SaveSettings()
 		super(e)
 	})
@@ -710,7 +731,6 @@ func (w *MainWindow) wireShortcuts() {
 		if w.searchActive {
 			w.startRecursiveSearch()
 		}
-		w.scheduleSave()
 	})
 	bind("toggle_toolbar", func() {
 		w.cfg.UI.ShowToolbar = !w.cfg.UI.ShowToolbar
@@ -732,11 +752,7 @@ func (w *MainWindow) wireShortcuts() {
 	bindSearch("cut", w.CutSelected)
 	bindSearch("rename", func() { w.RenameSelected() })
 	bindSearch("trash", w.TrashSelected)
-	bindSearch("undo", func() {
-		if w.Undo() && w.searchActive {
-			w.startRecursiveSearch()
-		}
-	})
+	bindSearch("undo", func() { w.Undo() })
 	bindSearch("properties", w.ShowProperties)
 
 	w.applyShortcuts()

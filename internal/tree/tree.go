@@ -179,7 +179,7 @@ func (p *displayProxy) SetData(index *qtcore.QModelIndex, value *qtcore.QVariant
 	if item == nil || item.IsNull() {
 		return false
 	}
-	if newName == "" || newName == item.Name() || newName == "." || newName == ".." || strings.Contains(newName, "/") {
+	if newName == "" || newName == item.Name() || newName == "." || newName == ".." || strings.ContainsAny(newName, "/\x00") {
 		return false
 	}
 	if p.onRename != nil {
@@ -1169,9 +1169,12 @@ func (ft *FileTree) wireSignals() {
 	ft.view.OverrideKeyPressEvent(func(super func(*qtgui.QKeyEvent), e *qtgui.QKeyEvent) {
 		switch qtcore.Key(e.Key()) {
 		case qtcore.Key_Return, qtcore.Key_Enter:
-			if idx := ft.view.CurrentIndex(); idx != nil && idx.IsValid() {
-				ft.activateIndex(idx)
-				return
+			mods := e.Modifiers()
+			if mods == qtcore.NoModifier || mods == qtcore.KeypadModifier {
+				if idx := ft.view.CurrentIndex(); idx != nil && idx.IsValid() {
+					ft.activateIndex(idx)
+					return
+				}
 			}
 		case qtcore.Key_Escape:
 			if ft.onEscape != nil {
@@ -1296,14 +1299,18 @@ func (ft *FileTree) wireSignals() {
 			}
 			oldNext := ft.view.ColumnWidth(nextCol)
 			total := oldSize + oldNext
+			maxCur := total - minDataColWidth
+			if maxCur < minCur {
+				maxCur = minCur
+			}
 			clamped := newSize
 			if clamped < minCur {
 				clamped = minCur
 			}
-			if maxCur := total - minDataColWidth; clamped > maxCur {
+			if clamped > maxCur {
 				clamped = maxCur
 			}
-			nextW := total - clamped
+			nextW := max(total-clamped, 0)
 
 			ft.applyingPrefs = true
 			if clamped != newSize {

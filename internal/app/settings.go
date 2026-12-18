@@ -251,14 +251,15 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		syncingDate = false
 	})
 	fmtInput.OnTextChanged(func(text string) {
-		preview.SetText(config.FormatTime(previewSample, strings.TrimSpace(text)))
+		trimmed := strings.TrimSpace(text)
+		preview.SetText(config.FormatTime(previewSample, trimmed))
 		if syncingDate {
 			return
 		}
 		syncingDate = true
 		found := customIdx
 		for i, opt := range config.DateFormatOptions {
-			if opt.Format == text {
+			if opt.Format == trimmed {
 				found = i
 				break
 			}
@@ -636,7 +637,7 @@ func (w *MainWindow) shortcutsTab(s *settingsDialog) (page *qtwidgets.QWidget, r
 
 	scroll := qtwidgets.NewQScrollArea(page)
 	scroll.SetWidgetResizable(true)
-	// Prevent the 18-row shortcut list from inflating the dialog height beyond the other tabs.
+	// Prevent the shortcut list from inflating the dialog height beyond the other tabs.
 	scroll.OverrideSizeHint(func(func() qtcore.QSize) qtcore.QSize {
 		return qtcore.QSize{Width: 320, Height: 200}
 	})
@@ -711,7 +712,5 @@ func (w *MainWindow) showSettings() {
 	if s.dlg.Alive() {
 		s.dlg.DeleteLater()
 	}
-	if w.fileTree != nil && w.fileTree.Widget().Alive() {
-		w.fileTree.Widget().SetFocus()
-	}
+	w.focusActiveView()
 }

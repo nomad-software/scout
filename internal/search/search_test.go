@@ -172,3 +172,44 @@ func TestWalkTruncationEmptyQueryAndCallback(t *testing.T) {
 		t.Errorf("top ranked match = %q, want foo.txt", p.Results[0].Name)
 	}
 }
+
+func TestWalkRelativeRootAndPreCancelledNoCallback(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "target.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pre-cancelled context must return immediately without invoking callback.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	called := 0
+	p := Walk(ctx, Options{RootDir: root, Query: ""}, func(Progress) { called++ })
+	if p.Done || called != 0 {
+		t.Errorf("pre-cancelled Walk: done=%v called=%d, want false & 0", p.Done, called)
+	}
+
+	// Relative RootDir must resolve to absolute AbsPath and file:/// URL.
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(cwd, root)
+	if err != nil {
+		t.Skipf("cannot form relative path to temp dir: %v", err)
+	}
+	pRel := Walk(context.Background(), Options{RootDir: rel, Query: "target"}, nil)
+	if !pRel.Done || len(pRel.Results) != 1 {
+		t.Fatalf("relative Walk = %+v, want 1 done result", pRel)
+	}
+	if !filepath.IsAbs(pRel.Results[0].AbsPath) {
+		t.Errorf("AbsPath = %q, want absolute path", pRel.Results[0].AbsPath)
+	}
+	if wantURL := "file://" + filepath.Join(root, "target.txt"); pRel.Results[0].URL != wantURL {
+		t.Errorf("URL = %q, want %q", pRel.Results[0].URL, wantURL)
+	}
+
+	// Empty query matches everything with score 0 (Walk handles empty queries before matching).
+	if score, ok := Match("   ", "target.txt", "target.txt"); !ok || score != 0 {
+		t.Errorf("Match(empty) = (%d, %v), want (0, true)", score, ok)
+	}
+}

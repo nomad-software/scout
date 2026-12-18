@@ -56,4 +56,27 @@ func TestBuildCustomCommand(t *testing.T) {
 			t.Errorf("output = %q", string(out))
 		}
 	})
+
+	t.Run("mixed placeholder and positional args", func(t *testing.T) {
+		shell, argv := BuildCustomCommand(`printf '%s:' %d && printf '[%s]' "$@"`, paths, urls, "/tmp/my dir")
+		out, err := exec.Command(shell, argv...).Output()
+		if err != nil {
+			t.Fatalf("exec failed: %v", err)
+		}
+		want := "/tmp/my dir:[/tmp/hello world.txt][/tmp/it's.txt]"
+		if string(out) != want {
+			t.Errorf("output = %q, want %q", string(out), want)
+		}
+	})
+
+	t.Run("percent escapes and unknown specifiers", func(t *testing.T) {
+		shell, argv := BuildCustomCommand("echo '%% %z' %d", paths, urls, "/tmp")
+		out, err := exec.Command(shell, argv...).Output()
+		if err != nil {
+			t.Fatalf("exec failed: %v", err)
+		}
+		if string(out) != "% %z /tmp\n" {
+			t.Errorf("output = %q, want %q", string(out), "% %z /tmp\n")
+		}
+	})
 }

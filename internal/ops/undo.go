@@ -33,3 +33,12 @@ func Undo() bool {
 	mgr.Undo()
 	return true
 }
+
+// OnUndoFinished registers fn to run whenever a KIO undo job finishes and
+// returns a function that disconnects the signal.
+func OnUndoFinished(fn func()) func() {
+	conn := kiowidgets.FileUndoManagerSelf().OnUndoJobFinished(fn)
+	return func() {
+		conn.Disconnect()
+	}
+}

@@ -232,3 +232,49 @@ func TestLoadFromCorruptJSONAndNullKeybindings(t *testing.T) {
 		t.Errorf("nil ColumnAlignments fallback failed")
 	}
 }
+
+func TestNormalizeColumnWidthsAndIOErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "widths.json")
+	raw := `{"view":{"column_widths":{"name":0,"size":-20,"bogus":-5,"trailing":0,"modified":180}}}`
+	if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	def := Default().View.ColumnWidths
+	if got.View.ColumnWidths["name"] != def["name"] {
+		t.Errorf("name width = %d, want default %d", got.View.ColumnWidths["name"], def["name"])
+	}
+	if got.View.ColumnWidths["size"] != def["size"] {
+		t.Errorf("size width = %d, want default %d", got.View.ColumnWidths["size"], def["size"])
+	}
+	if _, exists := got.View.ColumnWidths["bogus"]; exists {
+		t.Errorf("negative unknown column width should be removed, got %+v", got.View.ColumnWidths)
+	}
+	if got.View.ColumnWidths["modified"] != 180 {
+		t.Errorf("valid modified width = %d, want 180", got.View.ColumnWidths["modified"])
+	}
+	if got.View.ColumnWidths["trailing"] != DefaultTrailingWidth {
+		t.Errorf("trailing width = %d, want %d", got.View.ColumnWidths["trailing"], DefaultTrailingWidth)
+	}
+
+	// Reading a directory as a settings file returns an error with safe defaults.
+	dirCfg, err := LoadFrom(t.TempDir())
+	if err == nil {
+		t.Errorf("LoadFrom(dir) expected error, got nil")
+	}
+	if dirCfg.Window != Default().Window {
+		t.Errorf("LoadFrom(dir) did not return default window")
+	}
+
+	// SaveTo under a regular file (invalid parent dir) returns an error.
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveTo(filepath.Join(blocker, "settings.json"), Default()); err == nil {
+		t.Errorf("SaveTo under regular file expected error, got nil")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"github.com/nomad-software/scout/internal/bridge"
 	"github.com/nomad-software/scout/internal/config"
 	"github.com/nomad-software/gokio"
+	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiowidgets"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtwidgets"
@@ -169,6 +170,169 @@ func TestFileTreeOpenFilterAndSelection(t *testing.T) {
 		}
 		if !ft.ShowHidden() || ft.RowCount() != 3 {
 			t.Errorf("after SetShowHidden(true): show=%v rows=%d, want true & 3", ft.ShowHidden(), ft.RowCount())
+		}
+	})
+}
+
+func TestFileTreePrefsRenameActivationAndResize(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "doc.txt"), []byte("hello world"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rootURL := bridge.NormalizeLocationURL(root)
+	subURL := bridge.NormalizeLocationURL(filepath.Join(root, "sub"))
+	docURL := bridge.NormalizeLocationURL(filepath.Join(root, "doc.txt"))
+
+	qutetest.Run(t, func() {
+		attachKIO()
+		win := qtwidgets.NewQWidget(nil)
+		defer win.Delete()
+		win.Resize(720, 420)
+		lay := qtwidgets.NewQVBoxLayout(win)
+
+		prefs := config.Default().View
+		ft := New(win, prefs)
+		lay.AddWidget(ft.Widget())
+		win.Show()
+		win.ActivateWindow()
+
+		var navigated string
+		var openedURL string
+		var renamedTo string
+		escaped := 0
+		prefsChanged := 0
+		var lastStatus Status
+
+		ft.OnNavigateDir(func(u string) { navigated = u })
+		ft.OnOpenFile(func(it *kiocore.KFileItem) { openedURL = it.Url() })
+		ft.OnRename(func(_ *kiocore.KFileItem, newName string) { renamedTo = newName })
+		ft.OnEscape(func() { escaped++ })
+		ft.OnPrefsChange(func() { prefsChanged++ })
+		ft.OnStatus(func(st Status) { lastStatus = st })
+
+		ft.OpenURL(rootURL)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) && ft.RowCount() != 2 {
+			qutetest.Wait(20)
+		}
+		if ft.RowCount() != 2 {
+			t.Fatalf("RowCount = %d, want 2", ft.RowCount())
+		}
+
+		if lastStatus.TotalItems != 2 {
+			t.Errorf("Status.TotalItems = %d, want 2", lastStatus.TotalItems)
+		}
+		if ft.TrailingWidth() != config.DefaultTrailingWidth {
+			t.Errorf("TrailingWidth = %d, want %d", ft.TrailingWidth(), config.DefaultTrailingWidth)
+		}
+
+		// Select row 0 ("sub") -> SelectedURLs & Enter activates directory.
+		ft.FocusFirstItem()
+		qutetest.Wait(20)
+		if urls := ft.SelectedURLs(); len(urls) != 1 || urls[0] != subURL {
+			t.Errorf("SelectedURLs = %v, want [%s]", urls, subURL)
+		}
+
+		// Modified Return (Ctrl+Return) must NOT activate the directory.
+		qutetest.Key(ft.Widget(), qtcore.Key_Return, qtcore.ControlModifier)
+		if navigated != "" {
+			t.Errorf("Ctrl+Return unexpectedly navigated to %q", navigated)
+		}
+
+		// Unmodified Return navigates into the selected folder.
+		qutetest.Key(ft.Widget(), qtcore.Key_Return, qtcore.NoModifier)
+		if navigated != subURL {
+			t.Errorf("Return navigated to %q, want %q", navigated, subURL)
+		}
+
+		// Escape invokes OnEscape callback.
+		qutetest.Key(ft.Widget(), qtcore.Key_Escape, qtcore.NoModifier)
+		if escaped != 1 {
+			t.Errorf("escaped = %d, want 1", escaped)
+		}
+
+		// Select row 1 ("doc.txt") -> Enter opens file, StartRename & SetData validate names.
+		docIdx := ft.display.Index(1, 0, qtcore.NewQModelIndex())
+		ft.Widget().SelectionModel().SetCurrentIndex(docIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+		qutetest.Key(ft.Widget(), qtcore.Key_Return, qtcore.NoModifier)
+		if openedURL != docURL {
+			t.Errorf("Return on file opened %q, want %q", openedURL, docURL)
+		}
+
+		if !ft.StartRename() {
+			t.Errorf("StartRename() = false on single selected row")
+		}
+		// Reject invalid names (empty, same name, '.', '..', slash, NUL).
+		for _, bad := range []string{"", "   ", "doc.txt", ".", "..", "a/b", "bad\x00name"} {
+			v := qtcore.NewQVariantOf(bad)
+			ok := ft.display.SetData(docIdx, v, int(qtcore.EditRole))
+			v.Delete()
+			if ok {
+				t.Errorf("SetData(%q) = true, want false", bad)
+			}
+		}
+		// Accept valid rename and forward to OnRename.
+		vGood := qtcore.NewQVariantOf("renamed.txt")
+		ok := ft.display.SetData(docIdx, vGood, int(qtcore.EditRole))
+		vGood.Delete()
+		if !ok || renamedTo != "renamed.txt" {
+			t.Errorf("SetData(valid) = (%v, %q), want (true, renamed.txt)", ok, renamedTo)
+		}
+
+		// ApplyViewPrefs & CapturePrefs round-trip columns, alignments, sort, hidden, folder sizes.
+		updated := config.Default().View
+		updated.Columns = []string{"name", "size", "modified", "permissions"}
+		updated.ColumnAlignments["permissions"] = config.AlignRight
+		updated.SortColumn = "size"
+		updated.SortOrder = "desc"
+		updated.ShowFolderSizes = true
+		updated.SizeFormat = config.SizeFormatSI
+		ft.ApplyViewPrefs(updated)
+		qutetest.Wait(20)
+
+		var captured config.ViewSettings
+		ft.CapturePrefs(&captured)
+		if captured.SortColumn != "size" || captured.SortOrder != "desc" || !captured.ShowFolderSizes || captured.SizeFormat != config.SizeFormatSI {
+			t.Errorf("CapturePrefs mismatch: %+v", captured)
+		}
+		if captured.ColumnAlignment("permissions") != config.AlignRight {
+			t.Errorf("captured permissions align = %q, want right", captured.ColumnAlignment("permissions"))
+		}
+
+		// Narrow window section resize must keep column widths >= 0 and >= minCur when possible.
+		win.Resize(180, 300)
+		qutetest.Wait(20)
+		ft.Widget().SetColumnWidth(int(kiowidgets.KDirModelName), 500)
+		qutetest.Wait(20)
+		if w := ft.Widget().ColumnWidth(int(kiowidgets.KDirModelSize)); w < 0 {
+			t.Errorf("negative size column width after narrow resize: %d", w)
+		}
+		if prefsChanged == 0 {
+			t.Errorf("expected OnPrefsChange to fire on column resize")
+		}
+
+		// Reload works without crashing.
+		ft.Reload()
+		qutetest.Wait(20)
+
+		// canAcceptDrop and dropTargetURL checks.
+		if canAcceptDrop(nil) {
+			t.Errorf("canAcceptDrop(nil) = true")
+		}
+		md := qtcore.NewQMimeData()
+		defer md.Delete()
+		u := qtcore.NewQUrlWithUrl(docURL)
+		md.SetUrls([]*qtcore.QUrl{u})
+		u.Delete()
+		if !canAcceptDrop(md) {
+			t.Errorf("canAcceptDrop(url mime) = false")
+		}
+		if got := ft.dropTargetURL(qtcore.QPoint{X: 10, Y: 390}); got != rootURL {
+			t.Errorf("dropTargetURL(empty space) = %q, want %q", got, rootURL)
 		}
 	})
 }

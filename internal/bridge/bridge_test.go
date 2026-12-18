@@ -17,6 +17,9 @@ func TestNormalizeLocationURL(t *testing.T) {
 		{"/", "file:///"},
 		{"file:///etc/hosts", "file:///etc/hosts"},
 		{"file:///etc/hosts/", "file:///etc/hosts"},
+		{"file:///tmp/my dir/", "file:///tmp/my%20dir"},
+		{"file:///tmp/my dir", "file:///tmp/my%20dir"},
+		{"file://", "file:///"},
 		{"trash:/", "trash:/"},
 		{"sftp://user@host/home/", "sftp://user@host/home"},
 		{"", ""},
@@ -51,6 +54,9 @@ func TestLocalPath(t *testing.T) {
 		{"file:///tmp/hello%20world", "/tmp/hello world", true},
 		{"file:///", "/", true},
 		{"file://", "/", true},
+		{"file://localhost/tmp/dir", "/tmp/dir", true},
+		{"file://LOCALHOST/tmp/dir", "/tmp/dir", true},
+		{"file://otherhost/tmp/dir", "", false},
 		{"trash:/", "", false},
 		{"sftp://host/dir", "", false},
 		{"", "", false},
@@ -92,5 +98,24 @@ func TestColumnMappingRoundTrip(t *testing.T) {
 	}
 	if !strings.HasPrefix(NormalizeLocationURL("."), "file:///") {
 		t.Errorf("relative path did not normalize to file:/// URL")
+	}
+}
+
+func TestSupportedSchemesExcludesRecentAndIncludesRequired(t *testing.T) {
+	schemes := SupportedSchemes()
+	seen := make(map[string]bool, len(schemes))
+	for _, s := range schemes {
+		if excludedSchemes[s] {
+			t.Errorf("SupportedSchemes returned excluded scheme %q", s)
+		}
+		if seen[s] {
+			t.Errorf("SupportedSchemes returned duplicate scheme %q", s)
+		}
+		seen[s] = true
+	}
+	for _, req := range []string{"file", "trash", "sftp", "smb", "remote", "network"} {
+		if !seen[req] {
+			t.Errorf("SupportedSchemes missing required scheme %q", req)
+		}
 	}
 }

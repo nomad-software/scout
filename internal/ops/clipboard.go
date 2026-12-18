@@ -81,11 +81,7 @@ func Paste(destDirURL string, parentWindow unsafe.Pointer, onDone func(errMsg st
 		return nil
 	}
 	job := kiowidgets.Paste(md.Ptr(), destDirURL)
-	if parentWindow != nil {
-		if ui := kiocore.CreateDefaultJobUiDelegateWithFlag(kcoreaddons.KJobUiDelegateAutoHandlingEnabled, parentWindow); ui != nil {
-			job.SetUiDelegate(ui)
-		}
-	}
+	attachUiDelegate(job, parentWindow)
 	job.OnCopyJobStarted(func(copyJob *kiocore.CopyJob) {
 		if copyJob != nil && copyJob.Alive() {
 			kiowidgets.FileUndoManagerSelf().RecordCopyJob(copyJob)

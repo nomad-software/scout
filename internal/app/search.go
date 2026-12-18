@@ -120,6 +120,9 @@ func (m *searchResultsModel) iconForResult(r search.Result) *qtgui.QIcon {
 		}
 		return m.folderIcon
 	}
+	if m.mimeDB == nil {
+		return nil
+	}
 	mt := m.mimeDB.MimeTypeForFileFull(r.Name, qtcore.QMimeDatabaseMatchExtension)
 	iconName := mt.IconName()
 	genericName := mt.GenericIconName()
@@ -308,9 +311,12 @@ func newSearchResultsView(parent qtwidgets.QWidgetLike, prefs config.ViewSetting
 	view.OverrideKeyPressEvent(func(super func(*qtgui.QKeyEvent), e *qtgui.QKeyEvent) {
 		switch qtcore.Key(e.Key()) {
 		case qtcore.Key_Return, qtcore.Key_Enter:
-			if idx := view.CurrentIndex(); idx != nil && idx.IsValid() {
-				sv.activateIndex(idx)
-				return
+			mods := e.Modifiers()
+			if mods == qtcore.NoModifier || mods == qtcore.KeypadModifier {
+				if idx := view.CurrentIndex(); idx != nil && idx.IsValid() {
+					sv.activateIndex(idx)
+					return
+				}
 			}
 		case qtcore.Key_Escape:
 			if sv.onEscape != nil {
@@ -337,6 +343,16 @@ func (sv *searchResultsView) ApplyViewPrefs(prefs config.ViewSettings) {
 }
 
 func (sv *searchResultsView) ClearIconCache() {
+	sv.clearIcons()
+	m := sv.model
+	if len(m.results) > 0 && m.Alive() {
+		tl := m.Index(0, searchColName)
+		br := m.Index(len(m.results)-1, searchColName)
+		m.EmitDataChanged(tl, br)
+	}
+}
+
+func (sv *searchResultsView) clearIcons() {
 	m := sv.model
 	if m.folderIcon != nil {
 		m.folderIcon.Delete()
@@ -352,10 +368,14 @@ func (sv *searchResultsView) ClearIconCache() {
 		}
 		delete(m.iconCache, k)
 	}
-	if len(m.results) > 0 {
-		tl := m.Index(0, searchColName)
-		br := m.Index(len(m.results)-1, searchColName)
-		m.EmitDataChanged(tl, br)
+}
+
+// Cleanup frees native QIcon and QMimeDatabase resources owned by the search model.
+func (sv *searchResultsView) Cleanup() {
+	sv.clearIcons()
+	if sv.model.mimeDB != nil {
+		sv.model.mimeDB.Delete()
+		sv.model.mimeDB = nil
 	}
 }
 

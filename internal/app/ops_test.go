@@ -917,3 +917,92 @@ func TestOpenExecutable(t *testing.T) {
 		}
 	})
 }
+
+func TestSearchContextMenuPasteTargetAndUndoRefresh(t *testing.T) {
+	root := t.TempDir()
+	subDir := filepath.Join(root, "nested")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	targetFile := filepath.Join(subDir, "needle.txt")
+	if err := os.WriteFile(targetFile, []byte("find me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srcFile := filepath.Join(root, "extra.txt")
+	if err := os.WriteFile(srcFile, []byte("copy me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 2 }, 5*time.Second) {
+			t.Fatalf("expected 2 root rows, got %d", w.Tree().RowCount())
+		}
+
+		// Trigger recursive search for "needle".
+		w.toggleSearch()
+		w.searchInput.SetText("needle")
+		if !waitUntil(func() bool { return w.searchActive && w.searchView.RowCount() == 1 }, 5*time.Second) {
+			t.Fatalf("search did not find needle.txt (active=%v rows=%d)", w.searchActive, w.searchView.RowCount())
+		}
+
+		// Copy extra.txt onto clipboard, then open search context menu on needle.txt (in nested/).
+		ops.CopyToClipboard([]string{bridge.NormalizeLocationURL(srcFile)}, false)
+		res, ok := w.searchView.ResultAt(0)
+		if !ok {
+			t.Fatalf("missing search result 0")
+		}
+		item := kiocore.NewKFileItemWithUrl(res.URL)
+		defer item.Delete()
+
+		menu := w.buildSearchContextMenu([]*kiocore.KFileItem{item}, res)
+		defer menu.Delete()
+
+		var pasteAct *qtgui.QAction
+		for _, a := range menu.Actions() {
+			if strings.HasPrefix(a.Text(), "Paste") {
+				pasteAct = a
+				break
+			}
+		}
+		if pasteAct == nil || !pasteAct.IsEnabled() {
+			t.Fatalf("expected enabled Paste action in search context menu")
+		}
+
+		// Triggering Paste from search context menu must paste into nested/ (the search item's parent),
+		// not into root/ (the hidden file tree's directory).
+		pasteAct.Trigger()
+		pastedInNested := filepath.Join(subDir, "extra.txt")
+		if !waitUntil(func() bool {
+			_, err := os.Stat(pastedInNested)
+			return err == nil
+		}, 5*time.Second) {
+			t.Fatalf("Paste from search context menu did not paste into %s", subDir)
+		}
+
+		// Now search for "extra", verify 2 matches (root/extra.txt and nested/extra.txt),
+		// then Undo the paste and verify OnUndoFinished refreshes search results down to 1 match.
+		w.searchInput.SetText("extra")
+		if !waitUntil(func() bool { return w.searchView.RowCount() == 2 }, 5*time.Second) {
+			t.Fatalf("expected 2 'extra' search matches, got %d", w.searchView.RowCount())
+		}
+		if !w.Undo() {
+			t.Fatalf("Undo() returned false")
+		}
+		if !waitUntil(func() bool {
+			_, err := os.Stat(pastedInNested)
+			return os.IsNotExist(err) && w.searchView.RowCount() == 1
+		}, 5*time.Second) {
+			t.Errorf("Undo did not remove %s and refresh search results (rows=%d)", pastedInNested, w.searchView.RowCount())
+		}
+	})
+}

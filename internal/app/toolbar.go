@@ -24,7 +24,9 @@ type toolbarWidget struct {
 func (b *toolbarWidget) PaintEvent(ev *qtgui.QPaintEvent) {
 	b.Super().PaintEvent(ev)
 	qtgui.PaintOn(b, func(p *qtgui.QPainter) {
-		c := b.Palette().Color(qtgui.QPaletteWindowText)
+		pal := b.Palette()
+		c := pal.Color(qtgui.QPaletteWindowText)
+		pal.Delete()
 		c.A = toolbarLine
 		p.FillRect(qtcore.QRect{Y: b.Height() - 1, Width: b.Width(), Height: 1}, c)
 	})

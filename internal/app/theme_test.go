@@ -243,3 +243,50 @@ func TestThemeSwitchingAndSettingsTab(t *testing.T) {
 		}
 	})
 }
+
+func TestApplyIconThemeSwitchesSymmetrically(t *testing.T) {
+	qutetest.Run(t, func() {
+		rememberSystemStyle()
+		origSys := systemIconTheme
+		origActive := qtgui.QIconThemeName()
+		defer func() {
+			systemIconTheme = origSys
+			qtgui.QIconSetThemeName(origActive)
+		}()
+
+		if !hasSystemIconTheme("breeze") || !hasSystemIconTheme("breeze-dark") {
+			t.Skip("breeze / breeze-dark icon themes not installed")
+		}
+
+		// Starting from a breeze-dark system desktop, switching Light -> Dark must
+		// move breeze -> breeze-dark rather than getting stuck on breeze.
+		systemIconTheme = "breeze-dark"
+		applyIconTheme(config.ThemeLight)
+		if got := qtgui.QIconThemeName(); got != "breeze" {
+			t.Errorf("Light from breeze-dark = %q, want breeze", got)
+		}
+		applyIconTheme(config.ThemeDark)
+		if got := qtgui.QIconThemeName(); got != "breeze-dark" {
+			t.Errorf("Dark after Light from breeze-dark = %q, want breeze-dark", got)
+		}
+		applyIconTheme(config.ThemeSystem)
+		if got := qtgui.QIconThemeName(); got != "breeze-dark" {
+			t.Errorf("System restore = %q, want breeze-dark", got)
+		}
+
+		// Starting from a breeze light desktop, switching Dark -> Light -> System works too.
+		systemIconTheme = "breeze"
+		applyIconTheme(config.ThemeDark)
+		if got := qtgui.QIconThemeName(); got != "breeze-dark" {
+			t.Errorf("Dark from breeze = %q, want breeze-dark", got)
+		}
+		applyIconTheme(config.ThemeLight)
+		if got := qtgui.QIconThemeName(); got != "breeze" {
+			t.Errorf("Light after Dark from breeze = %q, want breeze", got)
+		}
+		applyIconTheme(config.ThemeSystem)
+		if got := qtgui.QIconThemeName(); got != "breeze" {
+			t.Errorf("System restore = %q, want breeze", got)
+		}
+	})
+}

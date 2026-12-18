@@ -84,7 +84,7 @@ func NormalizeLocationURL(input string) string {
 		return ""
 	}
 	if strings.Contains(s, ":/") && !strings.HasPrefix(s, "/") {
-		return trimTrailingPathSlash(s)
+		return canonicalizeURL(s)
 	}
 	if s == "~" || strings.HasPrefix(s, "~/") {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -99,13 +99,17 @@ func NormalizeLocationURL(input string) string {
 	if err != nil {
 		abs = filepath.Clean(s)
 	}
-	return trimTrailingPathSlash((&url.URL{Scheme: "file", Path: abs}).String())
+	return canonicalizeURL((&url.URL{Scheme: "file", Path: abs}).String())
 }
 
 // LocalPath extracts a clean local filesystem path from a file:// URL.
+// Non-local file:// URLs with a remote host return ("", false).
 func LocalPath(rawURL string) (string, bool) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme != "file" {
+		return "", false
+	}
+	if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
 		return "", false
 	}
 	if u.Path == "" {
@@ -114,16 +118,28 @@ func LocalPath(rawURL string) (string, bool) {
 	return filepath.Clean(u.Path), true
 }
 
-func trimTrailingPathSlash(rawURL string) string {
+func canonicalizeURL(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return rawURL
 	}
+	changed := false
 	if len(u.Path) > 1 && strings.HasSuffix(u.Path, "/") {
 		u.Path = strings.TrimRight(u.Path, "/")
 		if u.Path == "" {
 			u.Path = "/"
 		}
+		u.RawPath = ""
+		changed = true
+	}
+	if u.Scheme == "file" {
+		if u.Path == "" {
+			u.Path = "/"
+		}
+		u.RawPath = ""
+		return u.String()
+	}
+	if changed {
 		return u.String()
 	}
 	return rawURL

@@ -58,14 +58,18 @@ func hasSystemIconTheme(name string) bool {
 	return err == nil && info.IsDir()
 }
 
+func isBreezeIconTheme(name string) bool {
+	return name == "" || name == "breeze" || name == "Breeze_Light" || name == "breeze-dark"
+}
+
 func applyIconTheme(themeName string) {
 	switch themeName {
 	case config.ThemeDark:
-		if (systemIconTheme == "" || systemIconTheme == "breeze" || systemIconTheme == "Breeze_Light") && hasSystemIconTheme("breeze-dark") {
+		if isBreezeIconTheme(systemIconTheme) && hasSystemIconTheme("breeze-dark") {
 			qtgui.QIconSetThemeName("breeze-dark")
 		}
 	case config.ThemeLight:
-		if (systemIconTheme == "" || systemIconTheme == "breeze-dark") && hasSystemIconTheme("breeze") {
+		if isBreezeIconTheme(systemIconTheme) && hasSystemIconTheme("breeze") {
 			qtgui.QIconSetThemeName("breeze")
 		}
 	default:
