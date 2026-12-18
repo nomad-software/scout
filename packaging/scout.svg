@@ -1,43 +1,47 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="14 14 228 228">
-  <!-- A compact, tightly folded origami crane for Scout, in the style of
-       Termite's, Notepad's, and Prism's icons: a thick dark outline and crisp
-       flat geometric facets filling the canvas with balanced origami folds. -->
+  <!-- In the style of Termite's and Notepad's icons: a thick dark outline, a
+       coral-rose file body with a lighter top band and folded corner, and a
+       dark panel showing Scout's expandable tree list. -->
   <defs>
-    <polygon id="origami" points="
-      192,34 232,68 196,84 194,148 124,198 48,228 76,164
-      24,92 78,94 106,24 150,100"/>
+    <path id="page" d="M67 24 H160 L210 74 V211 a21 21 0 0 1 -21 21 H67 a21 21 0 0 1 -21 -21 V45 a21 21 0 0 1 21 -21 z"/>
+    <clipPath id="inside"><use href="#page"/></clipPath>
+    <rect id="panel" x="58" y="84" width="140" height="134" rx="12"/>
+    <clipPath id="clip-panel"><use href="#panel"/></clipPath>
   </defs>
 
-  <!-- unified thick dark outline -->
-  <use href="#origami" fill="#231929" stroke="#231929" stroke-width="20" stroke-linejoin="round"/>
+  <!-- file body with a thick dark outline -->
+  <use href="#page" fill="#231929" stroke="#231929" stroke-width="20" stroke-linejoin="round"/>
+  <use href="#page" fill="#ea5b71"/>
 
-  <!-- far upper wing (berry-rose split into two crisp paper folds) -->
-  <polygon points="106,24 150,100 78,94" fill="#c24463"/>
-  <polygon points="106,24 150,100 118,86" fill="#df647f"/>
+  <!-- lighter top band highlight (matching Termite & Notepad) -->
+  <rect x="46" y="24" width="164" height="44" fill="#ff929e" clip-path="url(#inside)"/>
 
-  <!-- folded tail (deep plum-rose + berry-rose fold) -->
-  <polygon points="76,164 124,198 48,228" fill="#9a3351"/>
-  <polygon points="76,164 100,181 48,228" fill="#c24463"/>
+  <!-- folded top-right corner -->
+  <path d="M160 24 V56 a18 18 0 0 0 18 18 H210 z" fill="#fff1ec" stroke="#231929" stroke-width="10" stroke-linejoin="round"/>
 
-  <!-- broad folded origami body (multi-faceted blush-peach & coral) -->
-  <polygon points="76,164 150,100 194,148 124,198" fill="#f7a899"/>
-  <polygon points="150,100 194,148 124,198" fill="#e67876"/>
-  <polygon points="150,100 194,148 164,146" fill="#f2948a"/>
+  <!-- dark inner panel: expandable file tree -->
+  <use href="#panel" fill="#231929"/>
+  <g clip-path="url(#clip-panel)">
+    <!-- active row highlight band (echoing Notepad's active line highlight) -->
+    <rect x="58" y="122" width="140" height="25" fill="#4a2640"/>
 
-  <!-- poised neck (crisp warm ivory + soft blush inner fold) -->
-  <polygon points="150,100 192,34 196,84 194,148" fill="#fff1ec"/>
-  <polygon points="196,84 194,148 174,104" fill="#ffd2c7"/>
+    <!-- subtle vertical tree guide connecting indented children -->
+    <path d="M79 120 V162" fill="none" stroke="#9a3351" stroke-width="4.5" stroke-linecap="round"/>
 
-  <!-- sharp folded beak (warm apricot-gold split along ridge) -->
-  <polygon points="192,34 232,68 196,84" fill="#ff9a52"/>
-  <polygon points="192,34 232,68 194,62" fill="#ffc278"/>
+    <!-- row 1: expanded folder -->
+    <path d="M72 102 L79 110 L86 102" fill="none" stroke="#ffc278" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="96" y="100" width="76" height="11" rx="5.5" fill="#ffc278"/>
 
-  <!-- near hero wing (bold coral-rose folded across three crisp planes) -->
-  <polygon points="24,92 150,100 76,164" fill="#ea5b71"/>
-  <polygon points="24,92 150,100 100,126" fill="#ff929e"/>
-  <polygon points="24,92 100,126 76,164" fill="#d94a64"/>
+    <!-- row 2: selected indented child file -->
+    <circle cx="96" cy="134.5" r="5" fill="#fff1ec"/>
+    <rect x="108" y="129" width="72" height="11" rx="5.5" fill="#fff1ec"/>
 
-  <!-- crisp origami crease highlights and fold dividers -->
-  <path d="M 30 92 L 150 100 L 190 38" fill="none" stroke="#fff7f5" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 150 100 L 76 164 M 150 100 L 194 148" fill="none" stroke="#231929" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- row 3: indented child file -->
+    <circle cx="96" cy="162" r="5" fill="#f7a899"/>
+    <rect x="108" y="156.5" width="52" height="11" rx="5.5" fill="#f7a899"/>
+
+    <!-- row 4: collapsed folder -->
+    <path d="M75 186 L83 193 L75 200" fill="none" stroke="#ff9a52" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="96" y="187.5" width="66" height="11" rx="5.5" fill="#ff9a52"/>
+  </g>
 </svg>

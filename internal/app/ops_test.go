@@ -841,3 +841,79 @@ func TestBatchRenameSwapCycleOnDisk(t *testing.T) {
 		}
 	})
 }
+
+func TestOpenExecutable(t *testing.T) {
+	// Isolate KDE config so the test is independent of the user's kiorc
+	// "BehaviourOnLaunch" setting and never modifies it.
+	fakeHome := t.TempDir()
+	xdgCfg := filepath.Join(fakeHome, ".config")
+	if err := os.MkdirAll(xdgCfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("XDG_CONFIG_HOME", xdgCfg)
+
+	root := t.TempDir()
+	marker := filepath.Join(root, "ran.txt")
+	scriptPath := filepath.Join(root, "runme.sh")
+	script := "#!/bin/sh\necho launched > '" + marker + "'\n"
+	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 1 }, 5*time.Second) {
+			t.Fatalf("expected 1 row, got %d", w.Tree().RowCount())
+		}
+
+		// When KDE's ExecutableFileOpenDialog appears, click its Launch/Execute button.
+		qutetest.WhenModal(t, func(m *qtwidgets.QWidget) {
+			var labels []string
+			var visit func(o *qtcore.QObject) bool
+			visit = func(o *qtcore.QObject) bool {
+				if btn := qtwidgets.QPushButtonCast(o); btn != nil {
+					txt := strings.ReplaceAll(strings.ToLower(btn.Text()), "&", "")
+					labels = append(labels, btn.Text())
+					if strings.Contains(txt, "launch") || strings.Contains(txt, "execute") || strings.Contains(txt, "continue") {
+						qutetest.Click(btn)
+						return true
+					}
+				}
+				for _, c := range o.Children() {
+					if visit(c) {
+						return true
+					}
+				}
+				return false
+			}
+			if !visit(m.AsQObject()) {
+				t.Errorf("Launch button not found in modal dialog %q (buttons=%v)", m.WindowTitle(), labels)
+			}
+		})
+
+		var openErr string
+		ops.OpenURL(bridge.NormalizeLocationURL(scriptPath), w.win.Ptr(), func(errMsg string) {
+			openErr = errMsg
+		})
+
+		if !waitUntil(func() bool {
+			data, err := os.ReadFile(marker)
+			return err == nil && strings.TrimSpace(string(data)) == "launched"
+		}, 5*time.Second) {
+			t.Errorf("executable did not launch (openErr=%q)", openErr)
+		}
+		if openErr != "" {
+			t.Errorf("unexpected error launching executable: %q", openErr)
+		}
+	})
+}

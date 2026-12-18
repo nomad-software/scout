@@ -13,10 +13,16 @@ import (
 // while KJob auto-delete frees it once complete.
 func OpenURL(url string, parentWindow unsafe.Pointer, onError func(string)) *kiogui.OpenUrlJob {
 	job := kiogui.NewOpenUrlJobWithUrl(url, parentWindow)
+	if parentWindow != nil {
+		if ui := kiocore.CreateDefaultJobUiDelegateWithFlag(kcoreaddons.KJobUiDelegateAutoHandlingEnabled, parentWindow); ui != nil {
+			job.SetUiDelegate(ui)
+		}
+	}
+	job.SetRunExecutables(true)
 	job.SetShowOpenOrExecuteDialog(true)
 	if onError != nil {
 		job.OnResult(func(j *kcoreaddons.KJob) {
-			if j.Error() != 0 {
+			if j.Error() != 0 && j.Error() != kjobKilledError {
 				onError(j.ErrorString())
 			}
 		})
