@@ -1,47 +1,54 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="14 14 228 228">
-  <!-- In the style of Termite's and Notepad's icons: a thick dark outline, a
-       coral-rose file body with a lighter top band and folded corner, and a
-       dark panel showing Scout's expandable tree list. -->
+  <!-- In the style of Termite's icon: a thick dark outline, a pastel blue
+       window body with a lighter title bar and window buttons, and a dark
+       panel showing Scout's Places sidebar and expandable tree list. -->
   <defs>
-    <path id="page" d="M67 24 H160 L210 74 V211 a21 21 0 0 1 -21 21 H67 a21 21 0 0 1 -21 -21 V45 a21 21 0 0 1 21 -21 z"/>
-    <clipPath id="inside"><use href="#page"/></clipPath>
-    <rect id="panel" x="58" y="84" width="140" height="134" rx="12"/>
+    <rect id="panel" x="34" y="80" width="188" height="128" rx="12"/>
     <clipPath id="clip-panel"><use href="#panel"/></clipPath>
   </defs>
 
-  <!-- file body with a thick dark outline -->
-  <use href="#page" fill="#231929" stroke="#231929" stroke-width="20" stroke-linejoin="round"/>
-  <use href="#page" fill="#ea5b71"/>
+  <!-- window body with a thick dark outline -->
+  <rect x="14" y="28" width="228" height="200" rx="30" fill="#233254"/>
+  <rect x="24" y="38" width="208" height="180" rx="21" fill="#7db2f2"/>
 
-  <!-- lighter top band highlight (matching Termite & Notepad) -->
-  <rect x="46" y="24" width="164" height="44" fill="#ff929e" clip-path="url(#inside)"/>
+  <!-- title bar highlight -->
+  <path d="M45 38 h166 a21 21 0 0 1 21 21 v13 H24 v-13 a21 21 0 0 1 21 -21 z" fill="#add3fc"/>
+  <circle cx="50" cy="56" r="7.5" fill="#233254"/>
+  <circle cx="73" cy="56" r="7.5" fill="#233254"/>
+  <circle cx="96" cy="56" r="7.5" fill="#233254"/>
 
-  <!-- folded top-right corner -->
-  <path d="M160 24 V56 a18 18 0 0 0 18 18 H210 z" fill="#fff1ec" stroke="#231929" stroke-width="10" stroke-linejoin="round"/>
-
-  <!-- dark inner panel: expandable file tree -->
-  <use href="#panel" fill="#231929"/>
+  <!-- dark inner panel: Places sidebar and expandable file tree -->
+  <use href="#panel" fill="#233254"/>
   <g clip-path="url(#clip-panel)">
-    <!-- active row highlight band (echoing Notepad's active line highlight) -->
-    <rect x="58" y="122" width="140" height="25" fill="#4a2640"/>
+    <!-- active row highlight band -->
+    <rect x="82" y="118" width="140" height="24" fill="#354a78"/>
+
+    <!-- pane divider -->
+    <rect x="76" y="80" width="6" height="128" fill="#7db2f2"/>
+
+    <!-- Places sidebar items -->
+    <rect x="43" y="97" width="24" height="10" rx="5" fill="#add3fc"/>
+    <rect x="43" y="125" width="24" height="10" rx="5" fill="#e8f3ff"/>
+    <rect x="43" y="153" width="24" height="10" rx="5" fill="#add3fc"/>
+    <rect x="43" y="181" width="24" height="10" rx="5" fill="#add3fc"/>
 
     <!-- subtle vertical tree guide connecting indented children -->
-    <path d="M79 120 V162" fill="none" stroke="#9a3351" stroke-width="4.5" stroke-linecap="round"/>
+    <path d="M101 115 V158" fill="none" stroke="#5275b5" stroke-width="4.5" stroke-linecap="round"/>
 
     <!-- row 1: expanded folder -->
-    <path d="M72 102 L79 110 L86 102" fill="none" stroke="#ffc278" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="96" y="100" width="76" height="11" rx="5.5" fill="#ffc278"/>
+    <path d="M94 98 L101 106 L108 98" fill="none" stroke="#a8ecf7" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="117" y="97" width="76" height="10" rx="5" fill="#a8ecf7"/>
 
     <!-- row 2: selected indented child file -->
-    <circle cx="96" cy="134.5" r="5" fill="#fff1ec"/>
-    <rect x="108" y="129" width="72" height="11" rx="5.5" fill="#fff1ec"/>
+    <circle cx="117" cy="130" r="5" fill="#e8f3ff"/>
+    <rect x="129" y="125" width="72" height="10" rx="5" fill="#e8f3ff"/>
 
     <!-- row 3: indented child file -->
-    <circle cx="96" cy="162" r="5" fill="#f7a899"/>
-    <rect x="108" y="156.5" width="52" height="11" rx="5.5" fill="#f7a899"/>
+    <circle cx="117" cy="158" r="5" fill="#bcd3ff"/>
+    <rect x="129" y="153" width="54" height="10" rx="5" fill="#bcd3ff"/>
 
     <!-- row 4: collapsed folder -->
-    <path d="M75 186 L83 193 L75 200" fill="none" stroke="#ff9a52" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="96" y="187.5" width="66" height="11" rx="5.5" fill="#ff9a52"/>
+    <path d="M97 179 L105 186 L97 193" fill="none" stroke="#a8ecf7" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="117" y="181" width="64" height="10" rx="5" fill="#a8ecf7"/>
   </g>
 </svg>
