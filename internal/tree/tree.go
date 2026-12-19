@@ -6,8 +6,6 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/nomad-software/scout/internal/bridge"
-	"github.com/nomad-software/scout/internal/config"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiofilewidgets"
 	"github.com/nomad-software/gokio/kiowidgets"
@@ -15,6 +13,8 @@ import (
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qtwidgets"
+	"github.com/nomad-software/scout/internal/bridge"
+	"github.com/nomad-software/scout/internal/config"
 )
 
 // Status describes the current directory item count and selection summary.
@@ -559,16 +559,17 @@ func (f *viewportResizeFilter) EventFilter(_ *qtcore.QObject, ev *qtcore.QEvent)
 // FileTree wraps a QTreeView backed by KDirModel -> KDirSortFilterProxyModel ->
 // displayProxy, configured for expandable folders in list view.
 type FileTree struct {
-	view          *qtwidgets.QTreeView
-	dirModel      *kiowidgets.KDirModel
-	proxyModel    *kiofilewidgets.KDirSortFilterProxyModel
-	qtProxy       *qtcore.QSortFilterProxyModel
-	display       *displayProxy
-	currentURL    string
-	applyingPrefs bool
-	trailingWidth int
-	lastSortCol   int
-	lastSortOrder qtcore.SortOrder
+	view              *qtwidgets.QTreeView
+	dirModel          *kiowidgets.KDirModel
+	proxyModel        *kiofilewidgets.KDirSortFilterProxyModel
+	qtProxy           *qtcore.QSortFilterProxyModel
+	display           *displayProxy
+	currentURL        string
+	applyingPrefs     bool
+	branchPressActive bool
+	trailingWidth     int
+	lastSortCol       int
+	lastSortOrder     qtcore.SortOrder
 
 	onNavigateDir func(url string)
 	onOpenFile    func(item *kiocore.KFileItem)
@@ -772,6 +773,7 @@ func (ft *FileTree) SelectedURLs() []string {
 // OpenURL loads url into the tree root.
 func (ft *FileTree) OpenURL(url string) {
 	ft.currentURL = url
+	ft.branchPressActive = false
 	ft.view.ClearSelection()
 	ft.dirModel.OpenUrl(url)
 	ft.emitStatus()
@@ -1143,6 +1145,46 @@ func (ft *FileTree) applyPrefs(prefs config.ViewSettings, refitModified bool) {
 }
 
 func (ft *FileTree) wireSignals() {
+	// Work around a Qt QTreeView bug where pressing on a branch disclosure arrow
+	// skips QAbstractItemView::mousePressEvent (leaving pressedPosition stale),
+	// so any slight pointer drift off the arrow before button release triggers
+	// drag-selection from the stale position (often selecting rows above).
+	ft.view.OverrideMousePressEvent(func(super func(*qtgui.QMouseEvent), e *qtgui.QMouseEvent) {
+		if e.Button() == qtcore.LeftButton {
+			ft.branchPressActive = ft.isOnBranchDisclosure(e.Position().ToPoint())
+		}
+		super(e)
+	})
+	ft.view.OverrideMouseDoubleClickEvent(func(super func(*qtgui.QMouseEvent), e *qtgui.QMouseEvent) {
+		if e.Button() == qtcore.LeftButton {
+			ft.branchPressActive = ft.isOnBranchDisclosure(e.Position().ToPoint())
+		}
+		super(e)
+	})
+	ft.view.OverrideMouseMoveEvent(func(super func(*qtgui.QMouseEvent), e *qtgui.QMouseEvent) {
+		if ft.branchPressActive {
+			if e.Buttons()&qtcore.LeftButton == 0 {
+				ft.branchPressActive = false
+			} else {
+				e.AsQEvent().Accept()
+				return
+			}
+		}
+		super(e)
+	})
+	ft.view.OverrideMouseReleaseEvent(func(super func(*qtgui.QMouseEvent), e *qtgui.QMouseEvent) {
+		if ft.branchPressActive && e.Button() == qtcore.LeftButton {
+			ft.branchPressActive = false
+			if ft.isOnBranchDisclosure(e.Position().ToPoint()) {
+				super(e)
+				return
+			}
+			e.AsQEvent().Accept()
+			return
+		}
+		super(e)
+	})
+
 	ft.view.OnDoubleClicked(func(idx *qtcore.QModelIndex) {
 		ft.activateIndex(idx)
 	})
@@ -1325,6 +1367,61 @@ func (ft *FileTree) wireSignals() {
 			ft.onPrefsChange()
 		}
 	})
+}
+
+func (ft *FileTree) isOnBranchDisclosure(pos qtcore.QPoint) bool {
+	if !ft.view.ItemsExpandable() {
+		return false
+	}
+	if ft.view.Header().LogicalIndexAt(pos.X) != int(kiowidgets.KDirModelName) {
+		return false
+	}
+	idx := ft.view.IndexAt(pos)
+	if idx == nil || !idx.IsValid() {
+		return false
+	}
+	if idx.Column() != int(kiowidgets.KDirModelName) {
+		idx = idx.SiblingAtColumn(int(kiowidgets.KDirModelName))
+		if idx == nil || !idx.IsValid() {
+			return false
+		}
+	}
+	if !ft.view.RootIsDecorated() && !idx.Parent().IsValid() {
+		return false
+	}
+	if !ft.display.HasChildren(idx) {
+		return false
+	}
+	rect := ft.view.VisualRect(idx)
+	indent := ft.view.Indentation()
+	if rect.IsEmpty() || indent <= 0 {
+		return false
+	}
+	var branchRect qtcore.QRect
+	if ft.view.LayoutDirection() == qtcore.RightToLeft {
+		branchRect = qtcore.QRect{
+			X:      rect.X + rect.Width,
+			Y:      rect.Y,
+			Width:  indent,
+			Height: rect.Height,
+		}
+	} else {
+		branchRect = qtcore.QRect{
+			X:      rect.X - indent,
+			Y:      rect.Y,
+			Width:  indent,
+			Height: rect.Height,
+		}
+	}
+	opt := qtwidgets.NewQStyleOption()
+	defer opt.Delete()
+	opt.InitFrom(ft.view)
+	opt.SetRect(branchRect)
+	disclosureRect := ft.view.Style().SubElementRectFull(qtwidgets.QStyleSE_TreeViewDisclosureItem, opt, ft.view)
+	if !disclosureRect.IsEmpty() {
+		return disclosureRect.Contains(pos)
+	}
+	return branchRect.Contains(pos)
 }
 
 func (ft *FileTree) nextVisibleColumn(section int) int {

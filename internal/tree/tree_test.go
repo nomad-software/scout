@@ -1,20 +1,21 @@
 package tree
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/nomad-software/scout/internal/bridge"
-	"github.com/nomad-software/scout/internal/config"
 	"github.com/nomad-software/gokio"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiowidgets"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtwidgets"
 	"github.com/nomad-software/qute/qutetest"
+	"github.com/nomad-software/scout/internal/bridge"
+	"github.com/nomad-software/scout/internal/config"
 )
 
 var attachOnce sync.Once
@@ -333,6 +334,131 @@ func TestFileTreePrefsRenameActivationAndResize(t *testing.T) {
 		}
 		if got := ft.dropTargetURL(qtcore.QPoint{X: 10, Y: 390}); got != rootURL {
 			t.Errorf("dropTargetURL(empty space) = %q, want %q", got, rootURL)
+		}
+	})
+}
+
+func TestFileTreeExpandArrowMoveDoesNotSelect(t *testing.T) {
+	root := t.TempDir()
+	for i := 0; i < 6; i++ {
+		dir := filepath.Join(root, fmt.Sprintf("dir_%02d", i))
+		nested := filepath.Join(dir, "nested_sub")
+		if err := os.MkdirAll(nested, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(nested, "deep.txt"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rootURL := bridge.NormalizeLocationURL(root)
+	dir1URL := bridge.NormalizeLocationURL(filepath.Join(root, "dir_01"))
+	dir2URL := bridge.NormalizeLocationURL(filepath.Join(root, "dir_02"))
+
+	qutetest.Run(t, func() {
+		attachKIO()
+		win := qtwidgets.NewQWidget(nil)
+		defer win.Delete()
+		win.Resize(700, 420)
+		lay := qtwidgets.NewQVBoxLayout(win)
+		ft := New(win, config.Default().View)
+		lay.AddWidget(ft.Widget())
+		win.Show()
+
+		ft.OpenURL(rootURL)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) && ft.RowCount() != 6 {
+			qutetest.Wait(20)
+		}
+		if ft.RowCount() != 6 {
+			t.Fatalf("RowCount = %d, want 6", ft.RowCount())
+		}
+
+		view := ft.Widget()
+		vp := view.Viewport()
+		indent := view.Indentation()
+
+		// 1. Fresh view (stale pressedPosition at 0,0): pressing row 5's expand
+		// arrow and drifting the mouse off the arrow before release must expand
+		// row 5 without selecting rows above it.
+		idx5 := ft.display.Index(5, 0, qtcore.NewQModelIndex())
+		rect5 := view.VisualRect(idx5)
+		arrow5 := qtcore.QPoint{X: rect5.X - indent/2, Y: rect5.Y + rect5.Height/2}
+		qutetest.Press(vp, qtcore.LeftButton, qtcore.NoModifier, arrow5)
+		qutetest.Move(vp, qtcore.QPoint{X: arrow5.X + 25, Y: arrow5.Y})
+		qutetest.Release(vp, qtcore.LeftButton, qtcore.NoModifier, qtcore.QPoint{X: arrow5.X + 25, Y: arrow5.Y})
+		qutetest.Wait(50)
+
+		if !view.IsExpanded(idx5) {
+			t.Fatalf("expected dir_05 to be expanded")
+		}
+		if sel := ft.SelectedURLs(); len(sel) != 0 {
+			t.Fatalf("expanding fresh dir_05 with pointer drift selected %v, want none", sel)
+		}
+
+		// Wait for dir_05's child ("nested_sub") to populate.
+		deadline = time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) && ft.display.RowCount(idx5) == 0 {
+			qutetest.Wait(20)
+		}
+		if ft.display.RowCount(idx5) == 0 {
+			t.Fatalf("dir_05 children did not load")
+		}
+
+		// 2. Click row 1 first, then expand nested_sub inside dir_05 with pointer
+		// drift: selection must remain solely on dir_01.
+		idx1 := ft.display.Index(1, 0, qtcore.NewQModelIndex())
+		rect1 := view.VisualRect(idx1)
+		qutetest.ClickAt(vp, qtcore.LeftButton, qtcore.QPoint{X: rect1.X + 20, Y: rect1.Y + rect1.Height/2})
+		qutetest.Wait(20)
+
+		nestedIdx := ft.display.Index(0, 0, idx5)
+		nestedRect := view.VisualRect(nestedIdx)
+		nestedArrow := qtcore.QPoint{X: nestedRect.X - indent/2, Y: nestedRect.Y + nestedRect.Height/2}
+		qutetest.Press(vp, qtcore.LeftButton, qtcore.NoModifier, nestedArrow)
+		qutetest.Move(vp, qtcore.QPoint{X: nestedArrow.X + 25, Y: nestedArrow.Y})
+		qutetest.Release(vp, qtcore.LeftButton, qtcore.NoModifier, qtcore.QPoint{X: nestedArrow.X + 25, Y: nestedArrow.Y})
+		qutetest.Wait(50)
+
+		if !view.IsExpanded(nestedIdx) {
+			t.Fatalf("expected nested_sub to be expanded")
+		}
+		if sel := ft.SelectedURLs(); len(sel) != 1 || sel[0] != dir1URL {
+			t.Fatalf("after nested expand with drift: selected = %v, want [%s]", sel, dir1URL)
+		}
+
+		// 3. Collapsing dir_05 via its arrow with pointer drift must preserve selection.
+		rect5 = view.VisualRect(idx5)
+		arrow5 = qtcore.QPoint{X: rect5.X - indent/2, Y: rect5.Y + rect5.Height/2}
+		qutetest.Press(vp, qtcore.LeftButton, qtcore.NoModifier, arrow5)
+		qutetest.Move(vp, qtcore.QPoint{X: arrow5.X + 25, Y: arrow5.Y})
+		qutetest.Release(vp, qtcore.LeftButton, qtcore.NoModifier, qtcore.QPoint{X: arrow5.X + 25, Y: arrow5.Y})
+		qutetest.Wait(50)
+
+		if view.IsExpanded(idx5) {
+			t.Fatalf("expected dir_05 to be collapsed")
+		}
+		if sel := ft.SelectedURLs(); len(sel) != 1 || sel[0] != dir1URL {
+			t.Fatalf("after collapse with drift: selected = %v, want [%s]", sel, dir1URL)
+		}
+
+		// 4. Rapid double-click on expand arrow with drift on second press must not select rows.
+		qutetest.ClickAt(vp, qtcore.LeftButton, arrow5)
+		qutetest.Press(vp, qtcore.LeftButton, qtcore.NoModifier, arrow5)
+		qutetest.Move(vp, qtcore.QPoint{X: arrow5.X + 25, Y: arrow5.Y})
+		qutetest.Release(vp, qtcore.LeftButton, qtcore.NoModifier, qtcore.QPoint{X: arrow5.X + 25, Y: arrow5.Y})
+		qutetest.Wait(50)
+
+		if sel := ft.SelectedURLs(); len(sel) != 1 || sel[0] != dir1URL {
+			t.Fatalf("after double-click on arrow with drift: selected = %v, want [%s]", sel, dir1URL)
+		}
+
+		// 5. Normal row clicking still works afterwards.
+		idx2 := ft.display.Index(2, 0, qtcore.NewQModelIndex())
+		rect2 := view.VisualRect(idx2)
+		qutetest.ClickAt(vp, qtcore.LeftButton, qtcore.QPoint{X: rect2.X + 20, Y: rect2.Y + rect2.Height/2})
+		qutetest.Wait(20)
+		if sel := ft.SelectedURLs(); len(sel) != 1 || sel[0] != dir2URL {
+			t.Fatalf("normal row click after arrow interaction: selected = %v, want [%s]", sel, dir2URL)
 		}
 	})
 }
