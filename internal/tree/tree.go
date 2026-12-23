@@ -1209,6 +1209,18 @@ func (ft *FileTree) wireSignals() {
 	})
 
 	ft.view.OverrideKeyPressEvent(func(super func(*qtgui.QKeyEvent), e *qtgui.QKeyEvent) {
+		// While an inline rename editor is open, QLineEdit ignores Return/Enter
+		// after QStyledItemDelegate queues commit+close, so the key event bubbles
+		// up to QTreeView. Consume it here instead of activating the old item.
+		if ft.view.Protected().State() == qtwidgets.QAbstractItemViewEditingState {
+			switch qtcore.Key(e.Key()) {
+			case qtcore.Key_Return, qtcore.Key_Enter, qtcore.Key_Escape:
+				e.AsQEvent().Accept()
+				return
+			}
+			super(e)
+			return
+		}
 		switch qtcore.Key(e.Key()) {
 		case qtcore.Key_Return, qtcore.Key_Enter:
 			mods := e.Modifiers()

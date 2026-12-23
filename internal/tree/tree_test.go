@@ -462,3 +462,202 @@ func TestFileTreeExpandArrowMoveDoesNotSelect(t *testing.T) {
 		}
 	})
 }
+
+func TestInlineRenameEnterDoesNotActivate(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "doc.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rootURL := bridge.NormalizeLocationURL(root)
+	subURL := bridge.NormalizeLocationURL(filepath.Join(root, "sub"))
+	docURL := bridge.NormalizeLocationURL(filepath.Join(root, "doc.txt"))
+
+	findEditor := func(ft *FileTree) *qtwidgets.QLineEdit {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			for _, child := range ft.Widget().Viewport().Children() {
+				if le := qtwidgets.QLineEditCast(child); le != nil && le.IsVisible() {
+					return le
+				}
+			}
+			qutetest.Wait(10)
+		}
+		return nil
+	}
+
+	waitEditorClosed := func(ft *FileTree) {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if ft.Widget().Protected().State() != qtwidgets.QAbstractItemViewEditingState {
+				return
+			}
+			qutetest.Wait(10)
+		}
+	}
+
+	qutetest.Run(t, func() {
+		attachKIO()
+		win := qtwidgets.NewQWidget(nil)
+		defer win.Delete()
+		win.Resize(700, 400)
+		lay := qtwidgets.NewQVBoxLayout(win)
+		ft := New(win, config.Default().View)
+		lay.AddWidget(ft.Widget())
+		win.Show()
+		win.ActivateWindow()
+
+		var openedURL string
+		var navigatedURL string
+		var renamedTo string
+		escaped := 0
+
+		ft.OnOpenFile(func(it *kiocore.KFileItem) { openedURL = it.Url() })
+		ft.OnNavigateDir(func(u string) { navigatedURL = u })
+		ft.OnRename(func(_ *kiocore.KFileItem, newName string) { renamedTo = newName })
+		ft.OnEscape(func() { escaped++ })
+
+		ft.OpenURL(rootURL)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) && ft.RowCount() != 2 {
+			qutetest.Wait(20)
+		}
+		if ft.RowCount() != 2 {
+			t.Fatalf("RowCount = %d, want 2", ft.RowCount())
+		}
+
+		subIdx := ft.display.Index(0, 0, qtcore.NewQModelIndex())
+		docIdx := ft.display.Index(1, 0, qtcore.NewQModelIndex())
+		sel := ft.Widget().SelectionModel()
+
+		// 1. Renaming a file and pressing Return must commit the rename without opening the old file.
+		sel.SetCurrentIndex(docIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+		if !ft.StartRename() {
+			t.Fatalf("StartRename() = false on file")
+		}
+		editor := findEditor(ft)
+		if editor == nil {
+			t.Fatalf("inline rename editor not found for file")
+		}
+		editor.SetText("renamed.txt")
+		qutetest.Key(editor, qtcore.Key_Return, qtcore.NoModifier)
+		waitEditorClosed(ft)
+		qutetest.Wait(30)
+
+		if renamedTo != "renamed.txt" {
+			t.Errorf("Return in inline rename: renamedTo = %q, want %q", renamedTo, "renamed.txt")
+		}
+		if openedURL != "" {
+			t.Errorf("Return in inline rename unexpectedly opened file %q", openedURL)
+		}
+		if navigatedURL != "" {
+			t.Errorf("Return in inline rename unexpectedly navigated to %q", navigatedURL)
+		}
+
+		// 2. Pressing keypad Enter while renaming a file must also commit without opening.
+		renamedTo = ""
+		openedURL = ""
+		if !ft.StartRename() {
+			t.Fatalf("StartRename() = false on file (keypad enter)")
+		}
+		editor = findEditor(ft)
+		if editor == nil {
+			t.Fatalf("inline rename editor not found (keypad enter)")
+		}
+		editor.SetText("keypad.txt")
+		qutetest.Key(editor, qtcore.Key_Enter, qtcore.KeypadModifier)
+		waitEditorClosed(ft)
+		qutetest.Wait(30)
+
+		if renamedTo != "keypad.txt" {
+			t.Errorf("Keypad Enter in inline rename: renamedTo = %q, want %q", renamedTo, "keypad.txt")
+		}
+		if openedURL != "" {
+			t.Errorf("Keypad Enter in inline rename unexpectedly opened file %q", openedURL)
+		}
+
+		// 3. Pressing Return without changing the filename must not open the file.
+		renamedTo = ""
+		openedURL = ""
+		if !ft.StartRename() {
+			t.Fatalf("StartRename() = false on file (unchanged)")
+		}
+		editor = findEditor(ft)
+		if editor == nil {
+			t.Fatalf("inline rename editor not found (unchanged)")
+		}
+		qutetest.Key(editor, qtcore.Key_Return, qtcore.NoModifier)
+		waitEditorClosed(ft)
+		qutetest.Wait(30)
+
+		if renamedTo != "" {
+			t.Errorf("unchanged inline rename unexpectedly called OnRename(%q)", renamedTo)
+		}
+		if openedURL != "" {
+			t.Errorf("unchanged inline rename unexpectedly opened file %q", openedURL)
+		}
+
+		// 4. Renaming a folder and pressing Return must commit without navigating into the old folder.
+		renamedTo = ""
+		navigatedURL = ""
+		sel.SetCurrentIndex(subIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+		if !ft.StartRename() {
+			t.Fatalf("StartRename() = false on folder")
+		}
+		editor = findEditor(ft)
+		if editor == nil {
+			t.Fatalf("inline rename editor not found for folder")
+		}
+		editor.SetText("sub2")
+		qutetest.Key(editor, qtcore.Key_Return, qtcore.NoModifier)
+		waitEditorClosed(ft)
+		qutetest.Wait(30)
+
+		if renamedTo != "sub2" {
+			t.Errorf("Return in folder inline rename: renamedTo = %q, want %q", renamedTo, "sub2")
+		}
+		if navigatedURL != "" {
+			t.Errorf("Return in folder inline rename unexpectedly navigated to %q", navigatedURL)
+		}
+
+		// 5. Pressing Escape during inline rename cancels the editor without triggering OnEscape.
+		renamedTo = ""
+		escaped = 0
+		if !ft.StartRename() {
+			t.Fatalf("StartRename() = false (escape)")
+		}
+		editor = findEditor(ft)
+		if editor == nil {
+			t.Fatalf("inline rename editor not found (escape)")
+		}
+		editor.SetText("cancelled")
+		qutetest.Key(editor, qtcore.Key_Escape, qtcore.NoModifier)
+		waitEditorClosed(ft)
+		qutetest.Wait(30)
+
+		if renamedTo != "" {
+			t.Errorf("Escape in inline rename unexpectedly renamed to %q", renamedTo)
+		}
+		if escaped != 0 {
+			t.Errorf("Escape in inline rename unexpectedly triggered OnEscape (%d times)", escaped)
+		}
+
+		// 6. After editing ends, pressing Return on the tree still activates items normally.
+		sel.SetCurrentIndex(docIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+		qutetest.Key(ft.Widget(), qtcore.Key_Return, qtcore.NoModifier)
+		if openedURL != docURL {
+			t.Errorf("Return after inline rename opened %q, want %q", openedURL, docURL)
+		}
+		sel.SetCurrentIndex(subIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+		qutetest.Key(ft.Widget(), qtcore.Key_Return, qtcore.NoModifier)
+		if navigatedURL != subURL {
+			t.Errorf("Return on folder after inline rename navigated to %q, want %q", navigatedURL, subURL)
+		}
+	})
+}
