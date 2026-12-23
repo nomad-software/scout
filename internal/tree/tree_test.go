@@ -40,6 +40,8 @@ func TestRenameSelectionLen(t *testing.T) {
 		{"readme.md", false, 6},
 		{"archive.tar.gz", false, 11},
 		{".bashrc", false, 7},
+		{"..env", false, 5},
+		{".config.json", false, 7},
 		{"Makefile", false, 8},
 		{"my.folder", true, 9},
 		// UTF-8 multibyte characters must be counted in UTF-16 code units for Qt QLineEdit.
@@ -658,6 +660,149 @@ func TestInlineRenameEnterDoesNotActivate(t *testing.T) {
 		qutetest.Key(ft.Widget(), qtcore.Key_Return, qtcore.NoModifier)
 		if navigatedURL != subURL {
 			t.Errorf("Return on folder after inline rename navigated to %q, want %q", navigatedURL, subURL)
+		}
+	})
+}
+
+func TestTrailingColumnInteractionsAndProxyInvariants(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "doc.txt"), []byte("hello world"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rootURL := bridge.NormalizeLocationURL(root)
+	subURL := bridge.NormalizeLocationURL(filepath.Join(root, "sub"))
+	docURL := bridge.NormalizeLocationURL(filepath.Join(root, "doc.txt"))
+
+	qutetest.Run(t, func() {
+		attachKIO()
+		win := qtwidgets.NewQWidget(nil)
+		defer win.Delete()
+		win.Resize(720, 400)
+		lay := qtwidgets.NewQVBoxLayout(win)
+		ft := New(win, config.Default().View)
+		lay.AddWidget(ft.Widget())
+		win.Show()
+		win.ActivateWindow()
+
+		var openedURL string
+		var navigatedURL string
+		var ctxClickedURL string
+		ft.OnOpenFile(func(it *kiocore.KFileItem) { openedURL = it.Url() })
+		ft.OnNavigateDir(func(u string) { navigatedURL = u })
+		ft.OnContextMenu(func(_ qtcore.QPoint, clicked *kiocore.KFileItem) {
+			if clicked != nil && !clicked.IsNull() {
+				ctxClickedURL = clicked.Url()
+			} else {
+				ctxClickedURL = "<empty>"
+			}
+		})
+
+		ft.OpenURL(rootURL)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) && ft.RowCount() != 2 {
+			qutetest.Wait(20)
+		}
+		if ft.RowCount() != 2 {
+			t.Fatalf("RowCount = %d, want 2", ft.RowCount())
+		}
+
+		// Trailing column proxy invariants: no children under a trailingCol parent.
+		rootIdx := qtcore.NewQModelIndex()
+		defer rootIdx.Delete()
+		subTrailing := ft.display.Index(0, trailingCol, rootIdx)
+		docTrailing := ft.display.Index(1, trailingCol, rootIdx)
+		defer subTrailing.Delete()
+		defer docTrailing.Delete()
+
+		if ft.display.RowCount(subTrailing) != 0 || ft.display.HasChildren(subTrailing) {
+			t.Errorf("trailingCol should report 0 children and HasChildren=false")
+		}
+		if badChild := ft.display.Index(0, 0, subTrailing); badChild.IsValid() {
+			t.Errorf("Index(0, 0, trailingParent) must be invalid")
+		}
+		if ft.display.MapToSource(subTrailing).IsValid() {
+			t.Errorf("MapToSource(trailingCol) should be invalid")
+		}
+
+		// ItemForIndex resolves trailingCol indices to the row's KFileItem.
+		if it := ft.ItemForIndex(docTrailing); it == nil || it.IsNull() || it.Url() != docURL {
+			t.Errorf("ItemForIndex(docTrailing) = %v, want %q", it, docURL)
+		}
+
+		// Pressing Return while current index is in trailingCol must still open the file / folder.
+		sel := ft.Widget().SelectionModel()
+		sel.SetCurrentIndex(docTrailing, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+		qutetest.Key(ft.Widget(), qtcore.Key_Return, qtcore.NoModifier)
+		if openedURL != docURL {
+			t.Errorf("Return from trailingCol opened %q, want %q", openedURL, docURL)
+		}
+		sel.SetCurrentIndex(subTrailing, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+		qutetest.Key(ft.Widget(), qtcore.Key_Return, qtcore.NoModifier)
+		if navigatedURL != subURL {
+			t.Errorf("Return from folder trailingCol navigated to %q, want %q", navigatedURL, subURL)
+		}
+
+		// Drop target over trailingCol of folder row must target that folder, not root.
+		subRect := ft.Widget().VisualRect(subTrailing)
+		if !subRect.IsEmpty() {
+			pt := qtcore.QPoint{X: subRect.X + subRect.Width/2, Y: subRect.Y + subRect.Height/2}
+			if got := ft.dropTargetURL(pt); got != subURL {
+				t.Errorf("dropTargetURL(sub trailingCol) = %q, want %q", got, subURL)
+			}
+			// Right-clicking in trailingCol passes the row's item to OnContextMenu.
+			ft.Widget().EmitCustomContextMenuRequested(pt)
+			if ctxClickedURL != subURL {
+				t.Errorf("context menu on trailingCol clicked = %q, want %q", ctxClickedURL, subURL)
+			}
+		}
+
+		// Clicking trailingCol sort indicator reverts to lastSortCol & preserves lastSortOrder.
+		ft.Widget().SortByColumn(int(kiowidgets.KDirModelSize), qtcore.DescendingOrder)
+		qutetest.Wait(20)
+		ft.Widget().Header().SetSortIndicator(trailingCol, qtcore.AscendingOrder)
+		qutetest.Wait(20)
+		var captured config.ViewSettings
+		ft.CapturePrefs(&captured)
+		if captured.SortColumn != "size" || captured.SortOrder != "desc" {
+			t.Errorf("after trailingCol sort click: CapturePrefs = (%q, %q), want (size, desc)", captured.SortColumn, captured.SortOrder)
+		}
+
+		// Narrow resize must never collapse the adjacent Size column to 0px.
+		win.Resize(140, 300)
+		qutetest.Wait(20)
+		ft.Widget().SetColumnWidth(int(kiowidgets.KDirModelName), 500)
+		qutetest.Wait(20)
+		if w := ft.Widget().ColumnWidth(int(kiowidgets.KDirModelSize)); w <= 0 {
+			t.Errorf("Size column collapsed to %d px on narrow resize", w)
+		}
+
+		// StartRename returns false when 0 or >1 rows are selected.
+		ft.Widget().ClearSelection()
+		if ft.StartRename() {
+			t.Errorf("StartRename() = true with 0 rows selected")
+		}
+		ft.Widget().SelectAll()
+		if ft.StartRename() {
+			t.Errorf("StartRename() = true with 2 rows selected")
+		}
+
+		// Display proxy data/header checks: tooltip suppressed, custom headers, fixed font.
+		modHdr := ft.display.HeaderData(int(kiowidgets.KDirModelModifiedTime), qtcore.Horizontal, int(qtcore.DisplayRole))
+		if s, _ := modHdr.Value().(string); s != "Modified" {
+			t.Errorf("Modified header = %q", s)
+		}
+		tipV := ft.display.Data(ft.display.Index(1, 0, rootIdx), int(qtcore.ToolTipRole))
+		if tipV.IsValid() {
+			t.Errorf("ToolTipRole should return invalid QVariant")
+		}
+		permFont := ft.display.Data(ft.display.Index(1, int(kiowidgets.KDirModelPermissions), rootIdx), int(qtcore.FontRole))
+		if !permFont.IsValid() {
+			t.Errorf("Permissions FontRole should return valid fixed font QVariant")
 		}
 	})
 }

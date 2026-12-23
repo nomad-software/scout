@@ -54,6 +54,9 @@ func (e *iconEngine) Paint(p *qtgui.QPainter, rect qtcore.QRect, mode qtgui.QIco
 }
 
 func (e *iconEngine) Pixmap(size qtcore.QSize, mode qtgui.QIconMode, _ qtgui.QIconState) *qtgui.QPixmap {
+	if size.Width <= 0 || size.Height <= 0 {
+		return qtgui.NewQPixmap()
+	}
 	img := qtgui.NewQImageWithSize(size, qtgui.QImageFormat_ARGB32_Premultiplied)
 	defer img.Delete()
 	img.FillColor(qtgui.QColor{})
@@ -69,20 +72,29 @@ func (e *iconEngine) Clone() *qtgui.QIconEngine {
 }
 
 func (e *iconEngine) paint(p *qtgui.QPainter, rect qtcore.QRectF, mode qtgui.QIconMode) {
+	colour, opacity := iconColour(mode)
+	p.Save()
+	defer p.Restore()
 	p.SetRenderHint(qtgui.QPainterAntialiasing)
-	svgRenderer(e.name, e.data, iconColour(mode)).RenderWithRectF(p, rect)
+	if opacity < 1 {
+		p.SetOpacity(p.Opacity() * opacity)
+	}
+	svgRenderer(e.name, e.data, colour).RenderWithRectF(p, rect)
 }
 
-func iconColour(mode qtgui.QIconMode) string {
+func iconColour(mode qtgui.QIconMode) (string, float64) {
 	palette := qtgui.QGuiApplicationPalette()
 	defer palette.Delete()
+	var c qtgui.QColor
 	switch mode {
 	case qtgui.QIconDisabled:
-		return palette.GroupColor(qtgui.QPaletteDisabled, qtgui.QPaletteWindowText).Name()
+		c = palette.GroupColor(qtgui.QPaletteDisabled, qtgui.QPaletteWindowText)
 	case qtgui.QIconSelected:
-		return palette.GroupColor(qtgui.QPaletteActive, qtgui.QPaletteHighlightedText).Name()
+		c = palette.GroupColor(qtgui.QPaletteActive, qtgui.QPaletteHighlightedText)
+	default:
+		c = palette.GroupColor(qtgui.QPaletteActive, qtgui.QPaletteWindowText)
 	}
-	return palette.GroupColor(qtgui.QPaletteActive, qtgui.QPaletteWindowText).Name()
+	return c.Name(), float64(c.A) / 255.0
 }
 
 var svgRenderers = map[string]*qtsvg.QSvgRenderer{}

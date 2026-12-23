@@ -12,8 +12,13 @@ import (
 	"github.com/nomad-software/scout/internal/bridge"
 )
 
-// kjobKilledError matches KJob::KilledJobError (user cancelled an operation).
-const kjobKilledError = 1
+// jobError returns j's error string if j failed for a reason other than user cancellation.
+func jobError(j *kcoreaddons.KJob) string {
+	if j.Error() != 0 && j.Error() != int(kcoreaddons.KJobKilledJobError) {
+		return j.ErrorString()
+	}
+	return ""
+}
 
 // attachUiDelegate binds KDE's default auto-handling UI delegate to job so
 // overwrite/conflict/launch dialogs are parented to parentWindow.
@@ -34,15 +39,21 @@ func JoinChildURL(dirURL, name string) string {
 	if err != nil {
 		return strings.TrimRight(dirURL, "/") + "/" + url.PathEscape(name)
 	}
-	u.Path = path.Join(u.Path, name)
+	base := u.Path
+	if strings.EqualFold(u.Scheme, "file") && base == "" {
+		base = "/"
+	}
+	u.Path = path.Join(base, name)
 	u.RawPath = ""
+	u.RawQuery = ""
+	u.Fragment = ""
 	return u.String()
 }
 
 // IsValidFileName reports whether name is a valid single-segment file or folder name.
 func IsValidFileName(name string) bool {
 	trimmed := strings.TrimSpace(name)
-	return trimmed != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\x00")
+	return trimmed != "" && trimmed != "." && trimmed != ".." && !strings.ContainsAny(name, "/\x00")
 }
 
 // CreateFolder creates a new directory named name inside dirURL via KIO::mkdir
@@ -63,11 +74,7 @@ func CreateFolder(dirURL, name string, onDone func(childURL string, errMsg strin
 			return
 		}
 		if j.Error() != 0 {
-			if j.Error() == kjobKilledError {
-				onDone(target, "")
-				return
-			}
-			onDone(target, j.ErrorString())
+			onDone("", jobError(j))
 			return
 		}
 		onDone(target, "")
@@ -93,11 +100,7 @@ func CreateEmptyFile(dirURL, name string, onDone func(childURL string, errMsg st
 			return
 		}
 		if j.Error() != 0 {
-			if j.Error() == kjobKilledError {
-				onDone(target, "")
-				return
-			}
-			onDone(target, j.ErrorString())
+			onDone("", jobError(j))
 			return
 		}
 		onDone(target, "")
@@ -140,11 +143,7 @@ func renameURL(oldURL, newName string, parentWindow unsafe.Pointer, onDone func(
 			return
 		}
 		if j.Error() != 0 {
-			if j.Error() == kjobKilledError {
-				onDone(target, "")
-				return
-			}
-			onDone(target, j.ErrorString())
+			onDone("", jobError(j))
 			return
 		}
 		onDone(target, "")

@@ -39,7 +39,6 @@ type MainWindow struct {
 	acts            map[string]*qtgui.QAction
 	shortcuts       map[string]*qtgui.QShortcut
 	searchShortcuts map[string]*qtgui.QShortcut
-	newMenu         *qtwidgets.QMenu
 	splitter        *qtwidgets.QSplitter
 	pathBar         *pathbar.PathBar
 	placesMod       *kiofilewidgets.KFilePlacesModel
@@ -61,6 +60,7 @@ type MainWindow struct {
 
 	cfgPath        string
 	cfg            config.Settings
+	cfgLoadFailed  bool
 	saveTimer      *qtcore.QTimer
 	undoDisconnect func()
 	ready          bool
@@ -81,8 +81,13 @@ func NewWindow(opts Options) *MainWindow {
 		}
 	}
 	cfg := config.Default()
+	cfgLoadFailed := false
 	if cfgPath != "" {
-		if loaded, err := config.LoadFrom(cfgPath); err == nil {
+		loaded, err := config.LoadFrom(cfgPath)
+		if err != nil {
+			cfgLoadFailed = true
+			fmt.Fprintln(os.Stderr, "scout: could not load settings:", err)
+		} else {
 			cfg = loaded
 		}
 	}
@@ -118,6 +123,7 @@ func NewWindow(opts Options) *MainWindow {
 		searchShortcuts: make(map[string]*qtgui.QShortcut),
 		cfgPath:         cfgPath,
 		cfg:             cfg,
+		cfgLoadFailed:   cfgLoadFailed,
 	}
 
 	// Debounced timer for persisting window geometry / splitter / view prefs.
@@ -144,7 +150,7 @@ func NewWindow(opts Options) *MainWindow {
 	rootLayout.SetContentsMargins(qtcore.QMargins{})
 	rootLayout.SetSpacing(0)
 
-	// Main toolbar placed inside central (same pattern as notepad).
+	// Main toolbar placed inside the central container.
 	w.toolbar = w.makeToolbar(central)
 	w.toolbar.SetVisible(cfg.UI.ShowToolbar)
 	rootLayout.AddWidget(w.toolbar)
@@ -165,10 +171,7 @@ func NewWindow(opts Options) *MainWindow {
 	w.placesView.SetDropOnPlaceEnabled(true)
 	placesItemView := qtwidgets.QAbstractItemViewFromPtr(w.placesView.Ptr(), qtcore.Borrowed)
 	placesItemView.SetIconSize(qtcore.QSize{Width: 22, Height: 22})
-	noPlacesTips := &tipFilter{}
-	qtcore.NewQObjectWith(noPlacesTips, placesItemView)
-	placesItemView.InstallEventFilter(noPlacesTips)
-	placesItemView.Viewport().InstallEventFilter(noPlacesTips)
+	suppressTooltips(placesItemView, placesItemView, placesItemView.Viewport())
 	placesWidget := bridge.Widget(w.placesView.Ptr())
 	placesWidget.SetObjectName("placesView")
 	placesWidget.SetMinimumWidth(config.MinSidebarWidth)
@@ -296,10 +299,13 @@ func (w *MainWindow) Navigate(rawURL string) {
 		return
 	}
 	if u == w.loadedURL {
+		if w.searchActive {
+			w.closeSearch()
+		}
 		return
 	}
 	w.pushHistory(u)
-	w.applyNavigation(u)
+	w.loadLocation(u)
 }
 
 // GoBack navigates one step backward in history.
@@ -308,7 +314,7 @@ func (w *MainWindow) GoBack() bool {
 		return false
 	}
 	w.histIndex--
-	w.applyNavigation(w.history[w.histIndex])
+	w.loadLocation(w.history[w.histIndex])
 	return true
 }
 
@@ -318,7 +324,7 @@ func (w *MainWindow) GoForward() bool {
 		return false
 	}
 	w.histIndex++
-	w.applyNavigation(w.history[w.histIndex])
+	w.loadLocation(w.history[w.histIndex])
 	return true
 }
 
@@ -343,14 +349,10 @@ func (w *MainWindow) pushHistory(u string) {
 	w.histIndex = len(w.history) - 1
 }
 
-func (w *MainWindow) applyNavigation(u string) {
-	w.loadLocation(u)
-}
-
 // SaveSettings snapshots current window size, sidebar width, and view preferences
 // and writes them to the JSON settings file.
 func (w *MainWindow) SaveSettings() error {
-	if w.cfgPath == "" {
+	if w.cfgPath == "" || w.cfgLoadFailed {
 		return nil
 	}
 	w.captureSettings()
@@ -364,7 +366,9 @@ func (w *MainWindow) buildPathBar(parent *qtwidgets.QWidget) *qtwidgets.QWidget 
 	lay.SetContentsMargins(qtcore.QMargins{Left: 6, Top: 4, Right: 6, Bottom: 4})
 	lay.SetSpacing(0)
 
-	w.pathBar = pathbar.New(bar, toolbarIcon(icons.Edit))
+	editIcon := toolbarIcon(icons.Edit)
+	defer editIcon.Delete()
+	w.pathBar = pathbar.New(bar, editIcon)
 	lay.AddWidgetFull(w.pathBar.Widget(), 1, 0)
 	return bar
 }
@@ -442,6 +446,7 @@ func (w *MainWindow) onSearchTextChanged(text string) {
 		w.searchActive = true
 		w.rightStack.SetCurrentWidget(w.searchView.Widget())
 		w.cancelSearch()
+		w.searchView.SetResults(nil)
 		w.searchProg = search.Progress{Done: false}
 		w.updateSearchStatus()
 		w.searchTimer.Start()
@@ -453,7 +458,7 @@ func (w *MainWindow) onSearchTextChanged(text string) {
 }
 
 func (w *MainWindow) cancelSearch() {
-	if w.searchTimer != nil {
+	if w.searchTimer != nil && w.searchTimer.Alive() {
 		w.searchTimer.Stop()
 	}
 	w.searchGen++
@@ -585,8 +590,24 @@ func (w *MainWindow) promptName(title, label string) (string, bool) {
 	return strings.TrimSpace(input.Text()), true
 }
 
+func (w *MainWindow) activeTargetDirURL() string {
+	if w.searchActive {
+		sel := w.searchView.SelectedResults()
+		if len(sel) == 1 {
+			if sel[0].IsDir {
+				return sel[0].URL
+			}
+			if up := kiocore.UpUrl(sel[0].URL); up != "" {
+				return up
+			}
+		}
+		return w.loadedURL
+	}
+	return w.fileTree.TargetDirURL()
+}
+
 func (w *MainWindow) promptNewFolder() {
-	targetDir := w.fileTree.TargetDirURL()
+	targetDir := w.activeTargetDirURL()
 	if targetDir == "" {
 		return
 	}
@@ -595,12 +616,16 @@ func (w *MainWindow) promptNewFolder() {
 		return
 	}
 	ops.CreateFolder(targetDir, name, func(_ string, errMsg string) {
-		w.showError(errMsg)
+		if errMsg != "" {
+			w.showError(errMsg)
+		} else if w.searchActive && w.win.Alive() {
+			w.startRecursiveSearch()
+		}
 	})
 }
 
 func (w *MainWindow) promptNewFile() {
-	targetDir := w.fileTree.TargetDirURL()
+	targetDir := w.activeTargetDirURL()
 	if targetDir == "" {
 		return
 	}
@@ -609,14 +634,18 @@ func (w *MainWindow) promptNewFile() {
 		return
 	}
 	ops.CreateEmptyFile(targetDir, name, func(_ string, errMsg string) {
-		w.showError(errMsg)
+		if errMsg != "" {
+			w.showError(errMsg)
+		} else if w.searchActive && w.win.Alive() {
+			w.startRecursiveSearch()
+		}
 	})
 }
 
 func (w *MainWindow) wireSignals() {
 	w.pathBar.OnNavigate(func(u string) {
 		w.Navigate(u)
-		w.fileTree.Widget().SetFocus()
+		w.focusActiveView()
 	})
 	w.pathBar.OnCancel(func() {
 		w.focusActiveView()
@@ -696,9 +725,14 @@ func (w *MainWindow) wireSignals() {
 
 	w.win.OverrideCloseEvent(func(super func(*qtgui.QCloseEvent), e *qtgui.QCloseEvent) {
 		w.cancelSearch()
-		w.saveTimer.Stop()
+		if w.saveTimer != nil && w.saveTimer.Alive() {
+			w.saveTimer.Stop()
+		}
 		w.disconnectUndo()
 		_ = w.SaveSettings()
+		if w.searchView != nil {
+			w.searchView.Cleanup()
+		}
 		super(e)
 	})
 }
@@ -838,20 +872,25 @@ func (w *MainWindow) PasteInto(destDirURL string) {
 	ops.Paste(destDirURL, w.win.Ptr(), func(errMsg string) {
 		if errMsg != "" {
 			w.showError(errMsg)
+		} else if w.searchActive && w.win.Alive() {
+			w.startRecursiveSearch()
 		}
 	})
 }
 
 // TrashSelected moves the selected items to the desktop trash via DeleteOrTrashJob.
 func (w *MainWindow) TrashSelected() {
-	urls := w.activeSelectedURLs()
+	w.trashURLs(w.activeSelectedURLs())
+}
+
+func (w *MainWindow) trashURLs(urls []string) {
 	if len(urls) == 0 {
 		return
 	}
 	ops.Trash(urls, w.win.Ptr(), kiocore.AskUserActionInterfaceDefaultConfirmation, func(errMsg string) {
 		if errMsg != "" {
 			w.showError(errMsg)
-		} else if w.searchActive {
+		} else if w.searchActive && w.win.Alive() {
 			w.startRecursiveSearch()
 		}
 	})
@@ -890,7 +929,11 @@ func (w *MainWindow) loadLocation(u string) {
 	w.pathBar.SetURL(u)
 	w.stopRecursiveSearch()
 	if w.searchBar != nil && w.searchBar.IsVisible() {
+		prev := w.searchInput.BlockSignals(true)
 		w.searchInput.Clear()
+		w.searchInput.BlockSignals(prev)
+		w.searchBar.SetVisible(false)
+		w.fileTree.SetFilter("")
 	}
 	w.fileTree.OpenURL(u)
 	w.placesView.SetUrl(u)
@@ -914,12 +957,7 @@ func (w *MainWindow) updateStatus(st tree.Status) {
 	} else {
 		fmt.Fprintf(&b, "%d items", st.TotalItems)
 	}
-	if st.SelectedCount > 0 {
-		fmt.Fprintf(&b, " — %d selected", st.SelectedCount)
-		if st.SelectedFiles > 0 {
-			fmt.Fprintf(&b, " (%s)", config.FormatSize(st.SelectedBytes, w.cfg.View.SizeFormat))
-		}
-	}
+	b.WriteString(formatSelectionSuffix(st.SelectedCount, st.SelectedFiles, st.SelectedBytes, w.cfg.View.SizeFormat))
 	w.statusLeft.SetText(b.String())
 }
 
@@ -927,14 +965,18 @@ func (w *MainWindow) refreshFreeSpace(u string) {
 	w.freeSpaceID++
 	gen := w.freeSpaceID
 	w.hasFreeSpace = false
-	w.statusRight.SetText("")
+	if w.statusRight.Alive() {
+		w.statusRight.SetText("")
+	}
 	ops.QueryFreeSpace(u, func(avail, _ uint64, ok bool) {
 		if gen != w.freeSpaceID || !w.win.Alive() {
 			return
 		}
 		if !ok {
 			w.hasFreeSpace = false
-			w.statusRight.SetText("")
+			if w.statusRight.Alive() {
+				w.statusRight.SetText("")
+			}
 			return
 		}
 		w.freeSpaceAvail = avail

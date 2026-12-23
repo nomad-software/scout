@@ -133,9 +133,13 @@ func Install(icon []byte) error {
 func write(data, exec, class string, icon []byte) error {
 	entry := filepath.Join(data, "applications", Name+".desktop")
 	image := filepath.Join(data, "icons", "hicolor", "256x256", "apps", Name+".png")
+	iconValue := image
+	if len(icon) == 0 {
+		iconValue = Name
+	}
 	return errors.Join(
 		writeFile(image, icon),
-		writeFile(entry, []byte(desktopEntry(exec, class, image))),
+		writeFile(entry, []byte(desktopEntry(exec, class, iconValue))),
 	)
 }
 
@@ -172,6 +176,13 @@ func writeFile(path string, data []byte) error {
 
 // temporary reports whether path is in the temporary folder.
 func temporary(path string) bool {
-	rel, err := filepath.Rel(os.TempDir(), path)
+	tmp := os.TempDir()
+	if resolved, err := filepath.EvalSymlinks(tmp); err == nil {
+		tmp = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+	rel, err := filepath.Rel(tmp, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

@@ -1,10 +1,8 @@
 package pathbar
 
 import (
-	"os"
 	"testing"
 
-	"github.com/nomad-software/qute"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qtwidgets"
@@ -130,7 +128,6 @@ func TestBreadcrumbButtonGeometry(t *testing.T) {
 					homeBtn = btn
 				case "gary":
 					garyBtn = btn
-					btn.SetDown(true)
 				}
 			}
 			if lbl := qtwidgets.QLabelCast(child); lbl != nil && lbl.Text() == "/" {
@@ -174,11 +171,6 @@ func TestBreadcrumbButtonGeometry(t *testing.T) {
 		if leftOfRoot < rightOfRoot || absDiff(rightOfRoot, leftOfSep) > 1 || absDiff(leftOfSep, rightOfSep) > 1 {
 			t.Errorf("unexpected pathbar slash spacing: leftOfRoot=%d rightOfRoot=%d leftOfSep=%d rightOfSep=%d",
 				leftOfRoot, rightOfRoot, leftOfSep, rightOfSep)
-		}
-
-		if shot := os.Getenv("SCOUT_HOVER_SHOT"); shot != "" {
-			qutetest.Wait(20)
-			_ = qute.SaveScreenshot(win, shot)
 		}
 	})
 }
@@ -298,5 +290,104 @@ func TestPathBarNavigationCancelAndShortcutHint(t *testing.T) {
 		if pb.IsEditing() {
 			t.Errorf("RefreshPalette should not enter edit mode")
 		}
+	})
+}
+
+func TestPathBarEdgeCases(t *testing.T) {
+	// Password in remote URL must NOT be exposed in breadcrumb labels.
+	segs := Segments("sftp://alice:supersecret@example.com/home/work")
+	if len(segs) != 3 || segs[0].Label != "sftp://alice@example.com/" {
+		t.Errorf("remote password Segments = %+v, want root label sftp://alice@example.com/", segs)
+	}
+
+	// Remote file:// URL preserves host in both Segments and EditableText.
+	remSegs := Segments("file://nas.local/share/docs")
+	if len(remSegs) != 3 || remSegs[0].Label != "file://nas.local/" || remSegs[0].URL != "file://nas.local/" {
+		t.Errorf("remote file:// Segments = %+v", remSegs)
+	}
+	if got := EditableText("file://nas.local/share/docs"); got != "file://nas.local/share/docs" {
+		t.Errorf("EditableText(remote file://) = %q, want full URL", got)
+	}
+
+	qutetest.Run(t, func() {
+		win := qtwidgets.NewQWidget(nil)
+		defer win.Delete()
+		win.Resize(240, 90)
+		lay := qtwidgets.NewQVBoxLayout(win)
+
+		pm := qtgui.NewQPixmapWithW(16, 16)
+		pm.Fill()
+		ic := qtgui.NewQIconWithPixmap(pm)
+		pm.Delete()
+		defer ic.Delete()
+
+		pb := New(win, ic)
+		lay.AddWidget(pb.Widget())
+		win.Show()
+		win.ActivateWindow()
+
+		cancelled := 0
+		pb.OnCancel(func() { cancelled++ })
+
+		// 1. Directory names containing '&' must be escaped to '&&' for Qt buttons.
+		pb.SetURL("file:///tmp/R&D/Rock & Roll")
+		qutetest.Wait(20)
+		foundRD, foundRock := false, false
+		for _, child := range pb.scroll.Widget().Children() {
+			if btn := qtwidgets.QToolButtonCast(child); btn != nil {
+				switch btn.Text() {
+				case "R&&D":
+					foundRD = true
+				case "Rock && Roll":
+					foundRock = true
+				}
+			}
+		}
+		if !foundRD || !foundRock {
+			t.Errorf("ampersand escaping failed (foundRD=%v foundRock=%v)", foundRD, foundRock)
+		}
+
+		// 2. Overflowing deep path scrolls to the right edge so the current dir is visible.
+		pb.SetURL("file:///very-long-directory-one/very-long-directory-two/very-long-directory-three/current-leaf")
+		qutetest.Wait(40)
+		hbar := pb.scroll.HorizontalScrollBar()
+		if hbar.Maximum() <= 0 {
+			t.Errorf("expected overflowing breadcrumb scrollbar maximum > 0, got %d", hbar.Maximum())
+		} else if hbar.Value() != hbar.Maximum() {
+			t.Errorf("overflowing breadcrumb scroll value = %d, want %d (right edge)", hbar.Value(), hbar.Maximum())
+		}
+
+		// 3. ActiveWindowFocusReason (Alt+Tab) must preserve edit mode.
+		pb.SetEditing(true)
+		qutetest.Wait(20)
+		winFocusOut := qtgui.NewQFocusEventWithTypeFull(qtcore.QEventFocusOut, qtcore.ActiveWindowFocusReason)
+		qtcore.QCoreApplicationSendEvent(pb.LineEdit(), winFocusOut)
+		winFocusOut.Delete()
+		if !pb.IsEditing() {
+			t.Errorf("ActiveWindowFocusReason unexpectedly exited edit mode")
+		}
+
+		// 4. Pressing Return on empty text and clicking Edit button off both invoke OnCancel.
+		pb.LineEdit().SetText("   ")
+		qutetest.Key(pb.LineEdit(), qtcore.Key_Return, 0)
+		if pb.IsEditing() || cancelled != 1 {
+			t.Errorf("empty Return: editing=%v cancelled=%d, want false & 1", pb.IsEditing(), cancelled)
+		}
+		qutetest.Click(pb.EditButton())
+		if !pb.IsEditing() {
+			t.Errorf("clicking EditButton did not enter edit mode")
+		}
+		qutetest.Click(pb.EditButton())
+		if pb.IsEditing() || cancelled != 2 {
+			t.Errorf("clicking EditButton off: editing=%v cancelled=%d, want false & 2", pb.IsEditing(), cancelled)
+		}
+
+		// 5. KeyPressEvent in breadcrumb mode must be ignored (not swallowed).
+		keyEv := qtgui.NewQKeyEvent(qtcore.QEventKeyPress, int(qtcore.Key_A), qtcore.NoModifier)
+		qtcore.QCoreApplicationSendEvent(pb.LineEdit(), keyEv)
+		if keyEv.IsAccepted() {
+			t.Errorf("key event in breadcrumb mode was swallowed instead of ignored")
+		}
+		keyEv.Delete()
 	})
 }

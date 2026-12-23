@@ -3,6 +3,7 @@ package bridge
 import (
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"unsafe"
@@ -74,6 +75,29 @@ func IsExcludedScheme(urlStr string) bool {
 	return excludedSchemes[strings.ToLower(u.Scheme)]
 }
 
+// hasURLScheme reports whether s starts with a valid RFC 3986 URI scheme
+// followed by ":/" (e.g. "file:///", "trash:/", "sftp://"). This avoids
+// misclassifying local paths like "~/a:/b" or "./foo:/bar" as URLs.
+func hasURLScheme(s string) bool {
+	idx := strings.Index(s, ":/")
+	if idx <= 0 {
+		return false
+	}
+	for i := 0; i < idx; i++ {
+		c := s[i]
+		if i == 0 {
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+				return false
+			}
+		} else {
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // NormalizeLocationURL turns a user-provided path or KIO URL into a canonical URL string.
 // Local paths (including leading "~", relative, or absolute) become file:// URLs;
 // existing KIO URLs (e.g. trash:/, sftp://...) are preserved.
@@ -83,7 +107,7 @@ func NormalizeLocationURL(input string) string {
 	if s == "" {
 		return ""
 	}
-	if strings.Contains(s, ":/") && !strings.HasPrefix(s, "/") {
+	if hasURLScheme(s) {
 		return canonicalizeURL(s)
 	}
 	if s == "~" || strings.HasPrefix(s, "~/") {
@@ -106,7 +130,7 @@ func NormalizeLocationURL(input string) string {
 // Non-local file:// URLs with a remote host return ("", false).
 func LocalPath(rawURL string) (string, bool) {
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme != "file" {
+	if err != nil || !strings.EqualFold(u.Scheme, "file") {
 		return "", false
 	}
 	if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
@@ -123,26 +147,32 @@ func canonicalizeURL(rawURL string) string {
 	if err != nil {
 		return rawURL
 	}
-	changed := false
+	u.Scheme = strings.ToLower(u.Scheme)
+	if u.Scheme == "file" {
+		if u.Host == "" || strings.EqualFold(u.Host, "localhost") {
+			u.Host = ""
+			u.OmitHost = false
+		}
+		if u.Path == "" {
+			u.Path = "/"
+		} else {
+			cleaned := path.Clean(u.Path)
+			if !strings.HasPrefix(cleaned, "/") {
+				cleaned = "/" + cleaned
+			}
+			u.Path = cleaned
+		}
+		u.RawPath = ""
+		return u.String()
+	}
 	if len(u.Path) > 1 && strings.HasSuffix(u.Path, "/") {
 		u.Path = strings.TrimRight(u.Path, "/")
 		if u.Path == "" {
 			u.Path = "/"
 		}
 		u.RawPath = ""
-		changed = true
 	}
-	if u.Scheme == "file" {
-		if u.Path == "" {
-			u.Path = "/"
-		}
-		u.RawPath = ""
-		return u.String()
-	}
-	if changed {
-		return u.String()
-	}
-	return rawURL
+	return u.String()
 }
 
 // ColumnKey maps a KDirModel column index to its config JSON key.

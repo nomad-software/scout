@@ -33,8 +33,10 @@ const trailingCol = int(kiowidgets.KDirModelColumnCount)
 
 // displayProxy sits between KDirSortFilterProxyModel and QTreeView to format
 // the Size column (hiding folder sizes unless enabled), format the Modified
-// column (renamed from Date, left-aligned, always showing full absolute
-// timestamps), and expose the trailing empty column.
+// column (renamed from Date, showing full absolute timestamps), render
+// Permissions in a fixed-width font, apply configurable column alignments,
+// suppress tooltips, handle inline rename edits, and expose the trailing
+// empty column.
 type displayProxy struct {
 	qtcore.QIdentityProxyModelBase
 	dirModel        *kiowidgets.KDirModel
@@ -47,8 +49,8 @@ type displayProxy struct {
 }
 
 func cloneAlignments(src map[string]string) map[string]string {
-	out := make(map[string]string, 3)
-	for _, col := range []string{"size", "modified", "permissions"} {
+	out := make(map[string]string, len(config.AlignedColumns))
+	for _, col := range config.AlignedColumns {
 		out[col] = config.DefaultColumnAlignment(col)
 		if src != nil {
 			switch src[col] {
@@ -61,7 +63,7 @@ func cloneAlignments(src map[string]string) map[string]string {
 }
 
 func alignmentsEqual(a, b map[string]string) bool {
-	for _, col := range []string{"size", "modified", "permissions"} {
+	for _, col := range config.AlignedColumns {
 		av := config.DefaultColumnAlignment(col)
 		if a != nil && (a[col] == config.AlignLeft || a[col] == config.AlignRight) {
 			av = a[col]
@@ -103,6 +105,9 @@ func (p *displayProxy) alignmentForColumn(col kiowidgets.KDirModelModelColumns) 
 }
 
 func (p *displayProxy) ColumnCount(parent *qtcore.QModelIndex) int {
+	if p.SourceModel() == nil {
+		return 0
+	}
 	return p.Super().ColumnCount(parent) + 1
 }
 
@@ -121,6 +126,9 @@ func (p *displayProxy) HasChildren(parent *qtcore.QModelIndex) bool {
 }
 
 func (p *displayProxy) Index(row, column int, parent *qtcore.QModelIndex) *qtcore.QModelIndex {
+	if parent != nil && parent.IsValid() && parent.Column() == trailingCol {
+		return qtcore.NewQModelIndex()
+	}
 	if column == trailingCol {
 		col0 := p.Super().Index(row, 0, parent)
 		if col0 == nil || !col0.IsValid() {
@@ -245,15 +253,16 @@ func (p *displayProxy) Data(idx *qtcore.QModelIndex, role int) *qtcore.QVariant 
 						if !p.showFolderSizes {
 							return qtcore.NewQVariant()
 						}
+						// Preserve KDirModel's localized directory item count string
+						// (e.g. "3 items", "3 Elemente") rather than raw inode size.
+						return p.Super().Data(idx, role)
+					}
+					if item.Size() == 0 {
 						sup := p.Super().Data(idx, role)
-						if s, ok := sup.Value().(string); !ok || s == "" || strings.HasSuffix(s, " item") || strings.HasSuffix(s, " items") {
+						if s, ok := sup.Value().(string); !ok || s == "" {
 							return sup
 						}
-						return qtcore.NewQVariantOf(config.FormatSize(item.Size(), p.sizeFormat))
-					}
-					sup := p.Super().Data(idx, role)
-					if s, ok := sup.Value().(string); !ok || s == "" {
-						return sup
+						sup.Delete()
 					}
 					return qtcore.NewQVariantOf(config.FormatSize(item.Size(), p.sizeFormat))
 				}
@@ -290,25 +299,36 @@ func (p *displayProxy) Sort(column int, order qtcore.SortOrder) {
 }
 
 func (p *displayProxy) itemForProxyIndex(idx *qtcore.QModelIndex) *kiocore.KFileItem {
-	if !p.dirModel.Alive() || !p.sortProxy.Alive() || idx == nil || !idx.IsValid() {
+	if !p.Alive() || !p.dirModel.Alive() || !p.sortProxy.Alive() || idx == nil || !idx.IsValid() {
 		return nil
 	}
-	sortIdx := p.MapToSource(idx)
+	lookup := idx
+	if idx.Column() == trailingCol {
+		lookup = p.CreateIndexWithUint64(idx.Row(), 0, idx.InternalId())
+		defer lookup.Delete()
+	}
+	sortIdx := p.MapToSource(lookup)
 	if sortIdx == nil || !sortIdx.IsValid() {
 		return nil
 	}
+	defer sortIdx.Delete()
 	srcIdx := p.sortProxy.MapToSource(sortIdx)
 	if srcIdx == nil || !srcIdx.IsValid() {
 		return nil
 	}
+	defer srcIdx.Delete()
 	item := p.dirModel.ItemForIndex(srcIdx.Ptr())
 	runtime.KeepAlive(srcIdx)
 	return item
 }
 
 // cellHPadding is the extra horizontal padding (left and right) added to the
-// Size and Modified columns so their text does not sit flush against column edges.
+// Size, Modified, and Permissions columns so text does not sit flush against column edges.
 const cellHPadding = 5
+
+func cellHMargin(style *qtwidgets.QStyle, opt *qtwidgets.QStyleOption, widget qtwidgets.QWidgetLike) int {
+	return style.PixelMetricFull(qtwidgets.QStylePM_FocusFrameHMargin, opt, widget) + 1 + cellHPadding
+}
 
 func isPaddedColumn(col int) bool {
 	c := kiowidgets.KDirModelModelColumns(col)
@@ -357,11 +377,10 @@ func (h *paddedHeaderView) PaintSection(painter *qtgui.QPainter, rect qtcore.QRe
 
 	// Match hiddenFadeDelegate.paintPaddedText horizontal padding so header
 	// titles line up flush with their cells on both left and right edges.
-	hMargin := style.PixelMetricFull(qtwidgets.QStylePM_FocusFrameHMargin, opt.AsQStyleOption(), h) + 1
-	pad := hMargin + cellHPadding
-	rightPad := pad
+	pad := cellHMargin(style, opt.AsQStyleOption(), h)
+	leftPad, rightPad := pad, pad
 
-	// Draw the native sort indicator arrow cleanly on the right edge so both
+	// Draw the native sort indicator arrow cleanly on the trailing edge so both
 	// Breeze and Fusion keep left- and right-aligned titles vertically centered.
 	if opt.SortIndicator() != qtwidgets.QStyleOptionHeaderNone {
 		mark := style.PixelMetricFull(qtwidgets.QStylePM_HeaderMarkSize, opt.AsQStyleOption(), h)
@@ -372,17 +391,24 @@ func (h *paddedHeaderView) PaintSection(painter *qtgui.QPainter, rect qtcore.QRe
 		if hdrMargin < 2 {
 			hdrMargin = 4
 		}
+		arrowX := rect.X + rect.Width - mark - hdrMargin
+		if h.LayoutDirection() == qtcore.RightToLeft {
+			arrowX = rect.X + hdrMargin
+		}
 		arrowRect := qtcore.QRect{
-			X:      rect.X + rect.Width - mark - hdrMargin,
+			X:      arrowX,
 			Y:      rect.Y + (rect.Height-mark)/2,
 			Width:  mark,
 			Height: mark,
 		}
 		opt.SetRect(arrowRect)
 		style.DrawPrimitiveFull(qtwidgets.QStylePE_IndicatorHeaderArrow, opt.AsQStyleOption(), painter, h)
-		opt.SetRect(rect)
-		if arrowSpace := mark + hdrMargin*2 + 2; arrowSpace > rightPad {
-			rightPad = arrowSpace
+		if arrowSpace := mark + hdrMargin*2 + 2; arrowSpace > pad {
+			if h.LayoutDirection() == qtcore.RightToLeft {
+				leftPad = arrowSpace
+			} else {
+				rightPad = arrowSpace
+			}
 		}
 	}
 
@@ -390,7 +416,7 @@ func (h *paddedHeaderView) PaintSection(painter *qtgui.QPainter, rect qtcore.QRe
 		return
 	}
 
-	textRect := rect.Adjusted(pad, 0, -rightPad, 0)
+	textRect := rect.Adjusted(leftPad, 0, -rightPad, 0)
 	if textRect.Width <= 0 {
 		return
 	}
@@ -414,8 +440,9 @@ func (h *paddedHeaderView) SectionSizeFromContents(logicalIndex int) qtcore.QSiz
 }
 
 // hiddenFadeDelegate renders hidden files and folders at 60% opacity (both
-// icon and text across all columns) and adds horizontal text padding to the
-// Size and Modified columns using Qt's native QStyle primitives.
+// icon and text across all columns), adds horizontal text padding to the
+// Size, Modified, and Permissions columns using Qt's native QStyle primitives,
+// and selects only the filename stem when starting inline rename.
 type hiddenFadeDelegate struct {
 	qtwidgets.QStyledItemDelegateBase
 	display *displayProxy
@@ -447,7 +474,9 @@ func (d *hiddenFadeDelegate) SizeHint(option *qtwidgets.QStyleOptionViewItem, in
 func renameSelectionLen(name string, isDir bool) int {
 	stem := name
 	if !isDir {
-		if dot := strings.LastIndex(name, "."); dot > 0 {
+		// Skip leading dots so dotfiles like ".bashrc" or "..env" select the full name.
+		leadDots := len(name) - len(strings.TrimLeft(name, "."))
+		if dot := strings.LastIndex(name, "."); dot > leadDots {
 			stem = name[:dot]
 		}
 	}
@@ -488,8 +517,7 @@ func (d *hiddenFadeDelegate) paintPaddedText(painter *qtgui.QPainter, option *qt
 		return
 	}
 
-	hMargin := style.PixelMetricFull(qtwidgets.QStylePM_FocusFrameHMargin, option.AsQStyleOption(), widget) + 1
-	pad := hMargin + cellHPadding
+	pad := cellHMargin(style, option.AsQStyleOption(), widget)
 	textRect := option.Rect().Adjusted(pad, 0, -pad, 0)
 	if textRect.Width <= 0 {
 		return
@@ -716,18 +744,22 @@ func (ft *FileTree) OnEscape(f func()) {
 // visible row, if any.
 func (ft *FileTree) FocusFirstItem() {
 	ft.view.SetFocus()
-	if ft.display.RowCount(qtcore.NewQModelIndex()) <= 0 {
+	root := qtcore.NewQModelIndex()
+	defer root.Delete()
+	if ft.display.RowCount(root) <= 0 {
 		return
 	}
-	first := ft.display.Index(0, 0, qtcore.NewQModelIndex())
+	first := ft.display.Index(0, 0, root)
 	if first == nil || !first.IsValid() {
 		return
 	}
+	defer first.Delete()
 	if sel := ft.view.SelectionModel(); sel != nil {
 		sel.SetCurrentIndex(first, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
 	} else {
 		ft.view.SetCurrentIndex(first)
 	}
+	ft.view.ScrollTo(first)
 }
 
 // StartRename opens the inline rename editor on the currently selected item's Name cell.
@@ -772,10 +804,10 @@ func (ft *FileTree) SelectedURLs() []string {
 
 // OpenURL loads url into the tree root.
 func (ft *FileTree) OpenURL(url string) {
-	ft.currentURL = url
+	ft.currentURL = bridge.NormalizeLocationURL(url)
 	ft.branchPressActive = false
 	ft.view.ClearSelection()
-	ft.dirModel.OpenUrl(url)
+	ft.dirModel.OpenUrl(ft.currentURL)
 	ft.emitStatus()
 }
 
@@ -855,8 +887,9 @@ func (ft *FileTree) TargetDirURL() string {
 	return ft.currentURL
 }
 
-// CapturePrefs writes the current sort column, sort order, hidden flag, folder-size flag,
-// and column widths into prefs.
+// CapturePrefs writes the current sort column, sort order, hidden flag,
+// folder-size flag, size/date formats, folders-first flag, visible column
+// order, column widths, and column alignments into prefs.
 func (ft *FileTree) CapturePrefs(prefs *config.ViewSettings) {
 	prefs.ShowHidden = ft.ShowHidden()
 	prefs.ShowFolderSizes = ft.display.showFolderSizes
@@ -866,11 +899,13 @@ func (ft *FileTree) CapturePrefs(prefs *config.ViewSettings) {
 
 	header := ft.view.Header()
 	sortSec := header.SortIndicatorSection()
+	sortOrder := header.SortIndicatorOrder()
 	if sortSec == trailingCol {
 		sortSec = ft.lastSortCol
+		sortOrder = ft.lastSortOrder
 	}
 	prefs.SortColumn = bridge.ColumnKey(sortSec)
-	if header.SortIndicatorOrder() == qtcore.DescendingOrder {
+	if sortOrder == qtcore.DescendingOrder {
 		prefs.SortOrder = "desc"
 	} else {
 		prefs.SortOrder = "asc"
@@ -966,14 +1001,14 @@ func (ft *FileTree) fitModifiedColumn() {
 	fm := ft.view.FontMetrics()
 	defer fm.Delete()
 	dateW := fm.HorizontalAdvance(config.FormatTime(sample, layout))
-	hdrW := fm.HorizontalAdvance("Modified") + 24
+
+	hdrFM := ft.view.Header().FontMetrics()
+	defer hdrFM.Delete()
+	hdrW := hdrFM.HorizontalAdvance("Modified") + 28
 
 	// Match Qt's horizontal text cell margin plus our left/right column padding.
-	margin := (ft.view.Style().PixelMetric(qtwidgets.QStylePM_FocusFrameHMargin)+1+cellHPadding)*2 + 4
-	w := dateW + margin
-	if minW := hdrW + margin; w < minW {
-		w = minW
-	}
+	margin := cellHMargin(ft.view.Style(), nil, nil)*2 + 4
+	w := max(dateW+margin, hdrW+margin)
 	ft.view.SetColumnWidth(col, w)
 }
 
@@ -990,16 +1025,12 @@ func (ft *FileTree) fitPermissionsColumn() {
 	defer fm.Delete()
 	permW := fm.HorizontalAdvance("drwxrwxrwx")
 
-	hdr := ft.view.Header()
-	hdrFM := hdr.FontMetrics()
+	hdrFM := ft.view.Header().FontMetrics()
 	defer hdrFM.Delete()
 	hdrW := hdrFM.HorizontalAdvance("Permissions") + 28
 
-	margin := (ft.view.Style().PixelMetric(qtwidgets.QStylePM_FocusFrameHMargin)+1+cellHPadding)*2 + 4
-	w := permW + margin
-	if minW := hdrW + margin; w < minW {
-		w = minW
-	}
+	margin := cellHMargin(ft.view.Style(), nil, nil)*2 + 4
+	w := max(permW+margin, hdrW+margin)
 	ft.view.SetColumnWidth(col, w)
 }
 
@@ -1011,6 +1042,9 @@ const (
 // fitNameColumn sizes the Name column so all visible columns fit inside the
 // viewport while preserving the fixed trailing column width.
 func (ft *FileTree) fitNameColumn() {
+	if !ft.view.Alive() {
+		return
+	}
 	nameCol := int(kiowidgets.KDirModelName)
 	if ft.view.IsColumnHidden(nameCol) {
 		return
@@ -1049,7 +1083,7 @@ func (ft *FileTree) lastVisibleDataColumn() int {
 
 // updateColumnResizeModes makes every visible data column except the rightmost
 // one Interactive so every interior divider cleanly resizes the two adjacent
-// columns, while the rightmost data column and the trailing 35px column stay
+// columns, while the rightmost data column and the trailing gap column stay
 // Fixed on their right edges (resizing the rightmost data column from its left).
 func (ft *FileTree) updateColumnResizeModes() {
 	header := ft.view.Header()
@@ -1240,7 +1274,7 @@ func (ft *FileTree) wireSignals() {
 	})
 
 	ft.view.OverrideDragEnterEvent(func(super func(*qtgui.QDragEnterEvent), e *qtgui.QDragEnterEvent) {
-		if !canAcceptDrop(e.MimeData()) {
+		if ft.onDrop == nil || !canAcceptDrop(e.MimeData()) {
 			e.AsQEvent().Ignore()
 			return
 		}
@@ -1248,7 +1282,7 @@ func (ft *FileTree) wireSignals() {
 		e.AcceptProposedAction()
 	})
 	ft.view.OverrideDragMoveEvent(func(super func(*qtgui.QDragMoveEvent), e *qtgui.QDragMoveEvent) {
-		if !canAcceptDrop(e.MimeData()) {
+		if ft.onDrop == nil || !canAcceptDrop(e.MimeData()) {
 			e.AsQEvent().Ignore()
 			return
 		}
@@ -1303,7 +1337,7 @@ func (ft *FileTree) wireSignals() {
 
 	header := ft.view.Header()
 	header.OnSortIndicatorChanged(func(section int, order qtcore.SortOrder) {
-		if ft.applyingPrefs {
+		if ft.applyingPrefs || !ft.view.Alive() {
 			return
 		}
 		if section == trailingCol {
@@ -1319,7 +1353,7 @@ func (ft *FileTree) wireSignals() {
 		}
 	})
 	header.OnSectionMoved(func(logicalIndex int, _ int, _ int) {
-		if ft.applyingPrefs {
+		if ft.applyingPrefs || !ft.view.Alive() {
 			return
 		}
 		ft.applyingPrefs = true
@@ -1334,7 +1368,7 @@ func (ft *FileTree) wireSignals() {
 		}
 	})
 	header.OnSectionResized(func(section int, oldSize int, newSize int) {
-		if ft.applyingPrefs {
+		if ft.applyingPrefs || !ft.view.Alive() {
 			return
 		}
 		if section == trailingCol {
@@ -1354,16 +1388,11 @@ func (ft *FileTree) wireSignals() {
 			oldNext := ft.view.ColumnWidth(nextCol)
 			total := oldSize + oldNext
 			maxCur := total - minDataColWidth
-			if maxCur < minCur {
-				maxCur = minCur
+			if maxCur < 1 {
+				maxCur = max(total/2, 1)
 			}
-			clamped := newSize
-			if clamped < minCur {
-				clamped = minCur
-			}
-			if clamped > maxCur {
-				clamped = maxCur
-			}
+			effMin := min(minCur, maxCur)
+			clamped := min(max(newSize, effMin), maxCur)
 			nextW := max(total-clamped, 0)
 
 			ft.applyingPrefs = true

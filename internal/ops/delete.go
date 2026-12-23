@@ -14,16 +14,17 @@ func Trash(urls []string, parentWindow unsafe.Pointer, confirm kiocore.AskUserAc
 		return nil
 	}
 	job := kiowidgets.NewDeleteOrTrashJobWithUrls(urls, kiocore.AskUserActionInterfaceTrash, confirm, parentWindow)
+	if parentWindow == nil {
+		job.Keep()
+	}
 	attachUiDelegate(job, parentWindow)
 	job.OnResult(func(j *kcoreaddons.KJob) {
-		if onDone == nil {
-			return
+		if parentWindow == nil {
+			job.Unkeep()
 		}
-		if j.Error() != 0 && j.Error() != kjobKilledError {
-			onDone(j.ErrorString())
-			return
+		if onDone != nil {
+			onDone(jobError(j))
 		}
-		onDone("")
 	})
 	job.Start()
 	return job

@@ -20,8 +20,14 @@ func TestNormalizeLocationURL(t *testing.T) {
 		{"file:///tmp/my dir/", "file:///tmp/my%20dir"},
 		{"file:///tmp/my dir", "file:///tmp/my%20dir"},
 		{"file://", "file:///"},
+		{"file:/tmp/dir", "file:///tmp/dir"},
+		{"file://localhost/tmp/dir/", "file:///tmp/dir"},
+		{"file:///tmp/a//b/../c/", "file:///tmp/a/c"},
 		{"trash:/", "trash:/"},
+		{"TRASH:/", "trash:/"},
 		{"sftp://user@host/home/", "sftp://user@host/home"},
+		{"sftp://user@host/my dir", "sftp://user@host/my%20dir"},
+		{"SFTP://user@host/my%20dir/", "sftp://user@host/my%20dir"},
 		{"", ""},
 		{"   ", ""},
 	}
@@ -32,6 +38,14 @@ func TestNormalizeLocationURL(t *testing.T) {
 		}
 	}
 
+	// Relative and ~/ paths containing ":/" must NOT be misclassified as URL schemes.
+	if got := NormalizeLocationURL("./foo:/bar"); !strings.HasPrefix(got, "file:///") || !strings.HasSuffix(got, "/foo:/bar") {
+		t.Errorf("NormalizeLocationURL(./foo:/bar) = %q, want file:///.../foo:/bar", got)
+	}
+	if got := NormalizeLocationURL("sub/a:/b"); !strings.HasPrefix(got, "file:///") || !strings.HasSuffix(got, "/sub/a:/b") {
+		t.Errorf("NormalizeLocationURL(sub/a:/b) = %q, want file:///.../sub/a:/b", got)
+	}
+
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		wantHome := NormalizeLocationURL(home)
 		if got := NormalizeLocationURL("~"); got != wantHome {
@@ -40,6 +54,10 @@ func TestNormalizeLocationURL(t *testing.T) {
 		wantSub := NormalizeLocationURL(filepath.Join(home, "Documents"))
 		if got := NormalizeLocationURL("~/Documents"); got != wantSub {
 			t.Errorf("NormalizeLocationURL(~/Documents) = %q, want %q", got, wantSub)
+		}
+		wantColon := NormalizeLocationURL(filepath.Join(home, "a:/b"))
+		if got := NormalizeLocationURL("~/a:/b"); got != wantColon {
+			t.Errorf("NormalizeLocationURL(~/a:/b) = %q, want %q", got, wantColon)
 		}
 	}
 }

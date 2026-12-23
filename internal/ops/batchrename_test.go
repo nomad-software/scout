@@ -278,3 +278,93 @@ func TestPlanBatchRenameFallbackParentAndNormalizedURLs(t *testing.T) {
 		t.Errorf("parentURLOf(sftp) = %q", got)
 	}
 }
+
+func TestBatchRenameNestedChainCycleErroredTargetAndLongName(t *testing.T) {
+	// 1. Nested folder rename + child chain must finish ALL child moves before moving parent.
+	nestedChain := BatchRenamePlan{
+		Entries: []BatchRenamePreview{
+			{Item: BatchRenameItem{URL: "file:///d/a", ParentURL: "file:///d", Name: "a", IsDir: true}, NewName: "a_new", Changed: true},
+			{Item: BatchRenameItem{URL: "file:///d/a/1.txt", ParentURL: "file:///d/a", Name: "1.txt"}, NewName: "2.txt", Changed: true},
+			{Item: BatchRenameItem{URL: "file:///d/a/2.txt", ParentURL: "file:///d/a", Name: "2.txt"}, NewName: "3.txt", Changed: true},
+		},
+		ChangedCount: 3,
+	}
+	steps := buildRenameSteps(nestedChain)
+	if len(steps) != 3 {
+		t.Fatalf("nestedChain steps = %+v, want 3", steps)
+	}
+	if steps[2].fromURL != "file:///d/a" {
+		t.Errorf("parent folder must be renamed last, got order: %+v", steps)
+	}
+
+	// 2. Nested folder rename + child swap cycle must finish ALL child cycle steps before parent.
+	nestedCycle := BatchRenamePlan{
+		Entries: []BatchRenamePreview{
+			{Item: BatchRenameItem{URL: "file:///d/a", ParentURL: "file:///d", Name: "a", IsDir: true}, NewName: "a_new", Changed: true},
+			{Item: BatchRenameItem{URL: "file:///d/a/x.txt", ParentURL: "file:///d/a", Name: "x.txt"}, NewName: "y.txt", Changed: true},
+			{Item: BatchRenameItem{URL: "file:///d/a/y.txt", ParentURL: "file:///d/a", Name: "y.txt"}, NewName: "x.txt", Changed: true},
+		},
+		ChangedCount: 3,
+	}
+	cSteps := buildRenameSteps(nestedCycle)
+	if len(cSteps) != 4 || cSteps[3].fromURL != "file:///d/a" {
+		t.Errorf("nestedCycle steps = %+v, want 3 child steps then parent", cSteps)
+	}
+
+	// 3. Long filename (>245 chars) in a swap cycle must stage with a short temp name without hanging.
+	dir := t.TempDir()
+	bBuf := make([]byte, 240)
+	for i := range bBuf {
+		bBuf[i] = 'z'
+	}
+	longA := "a_" + string(bBuf)
+	longB := "b_" + string(bBuf)
+	_ = os.WriteFile(filepath.Join(dir, longA), []byte("1"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, longB), []byte("2"), 0o644)
+	dirURL := "file://" + dir
+	longCycle := BatchRenamePlan{
+		Entries: []BatchRenamePreview{
+			{Item: BatchRenameItem{URL: dirURL + "/" + longA, ParentURL: dirURL, Name: longA}, NewName: longB, Changed: true},
+			{Item: BatchRenameItem{URL: dirURL + "/" + longB, ParentURL: dirURL, Name: longB}, NewName: longA, Changed: true},
+		},
+		ChangedCount: 2,
+	}
+	lSteps := buildRenameSteps(longCycle)
+	if len(lSteps) != 3 || len(lSteps[0].newName) > 64 {
+		t.Errorf("longCycle staging step should use short temp name, got %+v", lSteps)
+	}
+
+	// 4. Target colliding with an errored batch item must be flagged "Already exists"
+	// (p -> pp, pp -> ppp where ppp exists on disk: pp errors, so p must also error).
+	errDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(errDir, "p"), []byte("1"), 0o644)
+	_ = os.WriteFile(filepath.Join(errDir, "pp"), []byte("2"), 0o644)
+	_ = os.WriteFile(filepath.Join(errDir, "ppp"), []byte("3"), 0o644)
+	errURL := "file://" + errDir
+	chainCollision := PlanBatchRename([]BatchRenameItem{
+		{URL: errURL + "/p", ParentURL: errURL, Name: "p"},
+		{URL: errURL + "/pp", ParentURL: errURL, Name: "pp"},
+	}, BatchRenameOptions{
+		Search:        "p",
+		Replace:       "pp",
+		UseRegex:      false,
+		CaseSensitive: true,
+		ReplaceAll:    false,
+	})
+	if chainCollision.ErrorCount != 2 || chainCollision.Entries[0].Error != "Already exists" || chainCollision.Entries[1].Error != "Already exists" {
+		t.Errorf("errored-target chain collision = %+v, want both Already exists", chainCollision.Entries)
+	}
+
+	// 5. IsValidFileName whitespace around dots and JoinChildURL edge cases.
+	for _, bad := range []string{" . ", " .. "} {
+		if IsValidFileName(bad) {
+			t.Errorf("IsValidFileName(%q) = true, want false", bad)
+		}
+	}
+	if got := JoinChildURL("file://", "foo.txt"); got != "file:///foo.txt" {
+		t.Errorf("JoinChildURL(file://, foo.txt) = %q, want file:///foo.txt", got)
+	}
+	if got := JoinChildURL("file:///tmp/dir?q=1#frag", "a.txt"); got != "file:///tmp/dir/a.txt" {
+		t.Errorf("JoinChildURL with query/frag = %q, want file:///tmp/dir/a.txt", got)
+	}
+}

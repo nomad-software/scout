@@ -7,12 +7,12 @@ import (
 	"github.com/nomad-software/qute/qtwidgets"
 )
 
-// toolButtonWidth matches notepad's minimum toolbar button width so short
-// labels (Up, New, Quit) stay evenly proportioned with the rest.
+// toolButtonWidth sets the minimum toolbar button width so short labels
+// (Up, New, Quit) stay evenly proportioned with the rest.
 const toolButtonWidth = 80
 
 // toolbarLine is the opacity (out of 255) of the 1px divider painted along the
-// bottom edge of the toolbar, matching notepad.
+// bottom edge of the toolbar.
 const toolbarLine = 60
 
 // toolbarWidget is the window's QToolBar, painting a subtle bottom divider
@@ -32,13 +32,24 @@ func (b *toolbarWidget) PaintEvent(ev *qtgui.QPaintEvent) {
 	})
 }
 
-// tipFilter suppresses Qt's automatic action-text tooltips on toolbar buttons.
+// tipFilter suppresses Qt tooltips on installed widgets.
 type tipFilter struct {
 	qtcore.QObjectBase
 }
 
 func (f *tipFilter) EventFilter(_ *qtcore.QObject, ev *qtcore.QEvent) bool {
 	return ev.Type() == qtcore.QEventToolTip
+}
+
+// suppressTooltips installs a single tipFilter parented to parent on all widgets.
+func suppressTooltips(parent qtcore.QObjectLike, widgets ...qtwidgets.QWidgetLike) {
+	f := &tipFilter{}
+	qtcore.NewQObjectWith(f, parent)
+	for _, w := range widgets {
+		if w != nil {
+			w.AsQWidget().InstallEventFilter(f)
+		}
+	}
 }
 
 type toolbarActionSpec struct {
@@ -103,7 +114,9 @@ func (w *MainWindow) makeActions() {
 	for _, spec := range toolbarActionSpecs {
 		act := qtgui.NewQActionWithText(spec.label, w.win)
 		act.SetIconText(spec.label)
-		act.SetIcon(toolbarIcon(spec.icon))
+		ic := toolbarIcon(spec.icon)
+		act.SetIcon(ic)
+		ic.Delete()
 		act.SetShortcutContext(qtcore.WindowShortcut)
 		w.win.AddAction(act)
 		id := spec.id
@@ -122,9 +135,7 @@ func (w *MainWindow) makeToolbar(parent qtwidgets.QWidgetLike) *qtwidgets.QToolB
 	tb.SetFocusPolicy(qtcore.NoFocus)
 	tb.SetContextMenuPolicy(qtcore.PreventContextMenu)
 
-	noTips := &tipFilter{}
-	qtcore.NewQObjectWith(noTips, tb)
-
+	var btns []qtwidgets.QWidgetLike
 	for _, id := range toolbarLayout {
 		if id == "" {
 			tb.AddSeparator()
@@ -136,19 +147,20 @@ func (w *MainWindow) makeToolbar(parent qtwidgets.QWidgetLike) *qtwidgets.QToolB
 		btn.SetObjectName("toolbar_" + id)
 		btn.SetFocusPolicy(qtcore.NoFocus)
 		btn.SetMinimumWidth(toolButtonWidth)
-		btn.InstallEventFilter(noTips)
+		btns = append(btns, btn)
 	}
+	suppressTooltips(tb, btns...)
 
-	// Give the New button a split popup menu just like Open in notepad.
-	w.newMenu = qtwidgets.NewQMenu(tb)
-	w.newMenu.SetObjectName("newMenu")
-	newFolderAct := w.newMenu.AddActionText("New Folder…")
+	// Give the New button a split popup menu for New Folder / New Empty File.
+	newMenu := qtwidgets.NewQMenu(tb)
+	newMenu.SetObjectName("newMenu")
+	newFolderAct := newMenu.AddActionText("New Folder…")
 	newFolderAct.OnTriggered(func(bool) { w.promptNewFolder() })
-	newFileAct := w.newMenu.AddActionText("New Empty File…")
+	newFileAct := newMenu.AddActionText("New Empty File…")
 	newFileAct.OnTriggered(func(bool) { w.promptNewFile() })
 
 	newBtn := qtwidgets.QToolButtonCast(tb.WidgetForAction(w.acts["new"]))
-	newBtn.SetMenu(w.newMenu)
+	newBtn.SetMenu(newMenu)
 	newBtn.SetPopupMode(qtwidgets.QToolButtonMenuButtonPopup)
 
 	return tb

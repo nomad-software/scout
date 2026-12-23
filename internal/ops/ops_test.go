@@ -436,3 +436,38 @@ func TestBatchRenameCycleExecutionAndStagingFailure(t *testing.T) {
 		}
 	})
 }
+
+func TestOpenURLQueryFreeSpaceAndCustomActionError(t *testing.T) {
+	root := t.TempDir()
+	rootURL := bridge.NormalizeLocationURL(root)
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		if job := OpenURL("", nil, nil); job != nil {
+			t.Errorf("OpenURL(empty) = %v, want nil", job)
+		}
+		emptyOK := true
+		if job := QueryFreeSpace("", func(_, _ uint64, ok bool) { emptyOK = ok }); job != nil || emptyOK {
+			t.Errorf("QueryFreeSpace(empty) = (%v, ok=%v), want (nil, false)", job, emptyOK)
+		}
+		// Nil callback must not panic.
+		QueryFreeSpace(rootURL, nil)
+		qutetest.Wait(50)
+
+		// Failing custom action reports non-zero exit status to onError.
+		var gotErr string
+		RunCustomAction(config.CustomAction{
+			Name:    "FailTest",
+			Command: "exit 42",
+			Target:  config.CustomActionAll,
+		}, nil, rootURL, func(msg string) {
+			gotErr = msg
+		})
+		if !waitUntil(func() bool { return gotErr != "" }, 5*time.Second) {
+			t.Errorf("RunCustomAction(exit 42) did not invoke onError")
+		} else if !strings.Contains(gotErr, "FailTest:") {
+			t.Errorf("RunCustomAction error = %q, want prefix FailTest:", gotErr)
+		}
+	})
+}

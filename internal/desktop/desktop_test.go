@@ -265,3 +265,38 @@ func TestPackagedEntry(t *testing.T) {
 		t.Error("packaging/scout.desktop does not start with its group")
 	}
 }
+
+func TestWriteEmptyIconAndTemporarySymlink(t *testing.T) {
+	data := t.TempDir()
+	if err := write(data, "/opt/scout", "scout", nil); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := os.ReadFile(filepath.Join(data, "applications", "scout.desktop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(entry), "Icon=scout\n") {
+		t.Errorf("empty icon should fall back to Icon=scout, got:\n%s", entry)
+	}
+
+	// Symlinked TMPDIR must still be detected by temporary().
+	realTmp := t.TempDir()
+	linkTmp := filepath.Join(t.TempDir(), "tmp-link")
+	if err := os.Symlink(realTmp, linkTmp); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", linkTmp)
+	binInReal := filepath.Join(realTmp, "go-build", "scout")
+	if !temporary(binInReal) {
+		t.Errorf("temporary(%q) with symlinked TMPDIR=%q = false, want true", binInReal, linkTmp)
+	}
+	sibling := linkTmp + "2/scout"
+	if temporary(sibling) {
+		t.Errorf("temporary(%q) = true, want false for sibling prefix", sibling)
+	}
+
+	// Escape special desktop entry characters.
+	if got := escape("a\nb\tc\rd\\e"); got != `a\nb\tc\rd\\e` {
+		t.Errorf("escape() = %q", got)
+	}
+}

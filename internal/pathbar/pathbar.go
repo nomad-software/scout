@@ -4,10 +4,11 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/nomad-software/scout/internal/bridge"
+	"github.com/nomad-software/qute"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qtwidgets"
+	"github.com/nomad-software/scout/internal/bridge"
 )
 
 // Segment is one clickable path component in the breadcrumb bar.
@@ -30,7 +31,7 @@ func Segments(rawURL string) []Segment {
 	}
 
 	var rootLabel, rootURL string
-	if u.Scheme == "file" {
+	if u.Scheme == "file" && (u.Host == "" || strings.EqualFold(u.Host, "localhost")) {
 		rootLabel = "/"
 		rootURL = "file:///"
 	} else {
@@ -41,8 +42,8 @@ func Segments(rawURL string) []Segment {
 		rootCopy.Fragment = ""
 		rootURL = rootCopy.String()
 		if u.Host != "" {
-			if u.User != nil {
-				rootLabel = u.Scheme + "://" + u.User.String() + "@" + u.Host + "/"
+			if u.User != nil && u.User.Username() != "" {
+				rootLabel = u.Scheme + "://" + u.User.Username() + "@" + u.Host + "/"
 			} else {
 				rootLabel = u.Scheme + "://" + u.Host + "/"
 			}
@@ -83,15 +84,8 @@ func Segments(rawURL string) []Segment {
 // remote/virtual KIO URLs remain full URLs (trash:/, sftp://...).
 func EditableText(rawURL string) string {
 	norm := bridge.NormalizeLocationURL(rawURL)
-	u, err := url.Parse(norm)
-	if err != nil {
-		return norm
-	}
-	if u.Scheme == "file" {
-		if u.Path == "" {
-			return "/"
-		}
-		return u.Path
+	if lp, ok := bridge.LocalPath(norm); ok {
+		return lp
 	}
 	return norm
 }
@@ -118,22 +112,38 @@ type PathBar struct {
 // so breadcrumb segments and the Edit button have comfortable top/bottom room.
 const extraBarHeight = 4
 
-// paletteFilter tracks application palette and style changes so PathBar keeps
-// its breadcrumb background and button spacing aligned with the active theme.
+// paletteFilter tracks application palette, style, and resize changes so
+// PathBar keeps its breadcrumb background, spacing, and right-edge scroll
+// aligned with the active theme and available width.
 type paletteFilter struct {
 	qtcore.QObjectBase
 	onPaletteChange func()
 	onStyleChange   func()
+	onResize        func()
 }
 
 func (f *paletteFilter) EventFilter(_ *qtcore.QObject, ev *qtcore.QEvent) bool {
 	switch ev.Type() {
 	case qtcore.QEventApplicationPaletteChange:
-		f.onPaletteChange()
+		if f.onPaletteChange != nil {
+			f.onPaletteChange()
+		}
 	case qtcore.QEventStyleChange:
-		f.onStyleChange()
+		if f.onStyleChange != nil {
+			f.onStyleChange()
+		}
+	case qtcore.QEventResize:
+		if f.onResize != nil {
+			f.onResize()
+		}
 	}
 	return false
+}
+
+func setArrowCursor(w qtwidgets.QWidgetLike) {
+	c := qtgui.NewQCursorWithCursorShape(qtcore.ArrowCursor)
+	defer c.Delete()
+	w.AsQWidget().SetCursor(c)
 }
 
 // New constructs a PathBar parented to parent using a real native QLineEdit.
@@ -171,9 +181,7 @@ func New(parent qtwidgets.QWidgetLike, editIcon *qtgui.QIcon) *PathBar {
 	editBtn.SetCheckable(true)
 	editBtn.SetAutoRaise(true)
 	editBtn.SetFocusPolicy(qtcore.NoFocus)
-	arrowCursor := qtgui.NewQCursorWithCursorShape(qtcore.ArrowCursor)
-	defer arrowCursor.Delete()
-	editBtn.SetCursor(arrowCursor)
+	setArrowCursor(editBtn)
 	editBtn.SetToolTip("Edit path (Ctrl+L)")
 	editBtn.SetFixedHeight(innerH)
 	btnW := innerH
@@ -219,8 +227,17 @@ func New(parent qtwidgets.QWidgetLike, editIcon *qtgui.QIcon) *PathBar {
 	qtcore.NewQObjectWith(pf, edit)
 	edit.InstallEventFilter(pf)
 
+	scrollResize := &paletteFilter{
+		onResize: pb.scrollToEnd,
+	}
+	qtcore.NewQObjectWith(scrollResize, scroll)
+	scroll.InstallEventFilter(scrollResize)
+
 	editBtn.OnClicked(func(checked bool) {
 		pb.SetEditing(checked)
+		if !checked && pb.onCancel != nil {
+			pb.onCancel()
+		}
 	})
 
 	edit.OnReturnPressed(func() {
@@ -229,13 +246,18 @@ func New(parent qtwidgets.QWidgetLike, editIcon *qtgui.QIcon) *PathBar {
 		}
 		text := strings.TrimSpace(edit.Text())
 		pb.SetEditing(false)
-		if text != "" && pb.onNavigate != nil {
-			pb.onNavigate(text)
+		if text != "" {
+			if pb.onNavigate != nil {
+				pb.onNavigate(text)
+			}
+		} else if pb.onCancel != nil {
+			pb.onCancel()
 		}
 	})
 
 	edit.OverrideKeyPressEvent(func(super func(*qtgui.QKeyEvent), e *qtgui.QKeyEvent) {
 		if !pb.editing {
+			e.Ignore()
 			return
 		}
 		if qtcore.Key(e.Key()) == qtcore.Key_Escape {
@@ -250,7 +272,11 @@ func New(parent qtwidgets.QWidgetLike, editIcon *qtgui.QIcon) *PathBar {
 
 	edit.OverrideFocusOutEvent(func(super func(*qtgui.QFocusEvent), e *qtgui.QFocusEvent) {
 		super(e)
-		if !pb.editing || e.Reason() == qtcore.PopupFocusReason {
+		if !pb.editing {
+			return
+		}
+		switch e.Reason() {
+		case qtcore.PopupFocusReason, qtcore.ActiveWindowFocusReason:
 			return
 		}
 		pb.SetEditing(false)
@@ -292,6 +318,9 @@ func (pb *PathBar) IsEditing() bool {
 
 // SetURL updates the displayed path and exits text edit mode if active.
 func (pb *PathBar) SetURL(rawURL string) {
+	if !pb.edit.Alive() {
+		return
+	}
 	pb.currentURL = bridge.NormalizeLocationURL(rawURL)
 	pb.rebuildCrumbs()
 	if pb.editing {
@@ -302,6 +331,9 @@ func (pb *PathBar) SetURL(rawURL string) {
 // SetEditing switches between breadcrumb mode (false) and text-only edit mode (true).
 // The Edit button remains visible in both modes.
 func (pb *PathBar) SetEditing(editing bool) {
+	if !pb.edit.Alive() {
+		return
+	}
 	pb.editing = editing
 	pb.editBtn.SetChecked(editing)
 	if editing {
@@ -313,6 +345,9 @@ func (pb *PathBar) SetEditing(editing bool) {
 
 // SetEditShortcutHint updates the Edit button tooltip to reflect the active shortcut.
 func (pb *PathBar) SetEditShortcutHint(shortcut string) {
+	if !pb.editBtn.Alive() {
+		return
+	}
 	if shortcut == "" {
 		pb.editBtn.SetToolTip("Edit path")
 		return
@@ -327,6 +362,16 @@ func (pb *PathBar) RefreshPalette() {
 		return
 	}
 	pb.applyBreadcrumbPalette()
+}
+
+func (pb *PathBar) scrollToEnd() {
+	if pb.editing || !pb.scroll.Alive() {
+		return
+	}
+	hbar := pb.scroll.HorizontalScrollBar()
+	if hbar != nil && hbar.Alive() {
+		hbar.SetValue(hbar.Maximum())
+	}
 }
 
 func (pb *PathBar) applyBreadcrumbPalette() {
@@ -345,13 +390,12 @@ func (pb *PathBar) applyBreadcrumbMode() {
 	pb.edit.SetText("")
 	pb.edit.SetFocusPolicy(qtcore.NoFocus)
 	pb.edit.SetContextMenuPolicy(qtcore.PreventContextMenu)
-	arrowCursor := qtgui.NewQCursorWithCursorShape(qtcore.ArrowCursor)
-	defer arrowCursor.Delete()
-	pb.edit.SetCursor(arrowCursor)
+	setArrowCursor(pb.edit)
 	pb.applyBreadcrumbPalette()
 	pb.scroll.SetVisible(true)
 	pb.lay.SetStretch(0, 1)
 	pb.lay.SetStretch(1, 0)
+	qute.Post(pb.scrollToEnd)
 }
 
 func (pb *PathBar) applyEditMode() {
@@ -370,6 +414,9 @@ func (pb *PathBar) applyEditMode() {
 }
 
 func (pb *PathBar) rebuildCrumbs() {
+	if !pb.edit.Alive() || !pb.scroll.Alive() {
+		return
+	}
 	if old := pb.scroll.TakeWidget(); old != nil {
 		old.Hide()
 		old.DeleteLater()
@@ -383,19 +430,17 @@ func (pb *PathBar) rebuildCrumbs() {
 	lay.SetSpacing(0)
 
 	itemH := pb.innerH
-	if itemH < 20 {
-		itemH = 20
-	}
 
 	// Measure one side of horizontal padding the active style gives a segment button
 	// so the root "/" and every "/" separator have equal visual whitespace on both sides.
-	probeBtn := qtwidgets.NewQToolButton(nil)
+	probeBtn := qtwidgets.NewQToolButton(container)
 	probeBtn.SetAutoRaise(true)
 	probeBtn.SetText("home")
 	probeFM := probeBtn.FontMetrics()
 	slashW := probeFM.HorizontalAdvance("/")
 	btnPad := (probeBtn.SizeHint().Width - probeFM.HorizontalAdvance("home")) / 2
 	probeFM.Delete()
+	probeBtn.Hide()
 	probeBtn.DeleteLater()
 	if btnPad < 4 {
 		btnPad = 4
@@ -416,13 +461,14 @@ func (pb *PathBar) rebuildCrumbs() {
 			lay.AddWidget(sep)
 		}
 
-		if i == 0 && seg.Label == "/" && btnPad > 0 {
+		if i == 0 && seg.Label == "/" {
 			lay.AddSpacing(btnPad)
 		}
 
 		btn := qtwidgets.NewQToolButton(container)
 		btn.SetObjectName("pathSegment")
-		btn.SetText(seg.Label)
+		// Escape '&' so Qt does not treat directory names like "R&D" as mnemonics.
+		btn.SetText(strings.ReplaceAll(seg.Label, "&", "&&"))
 		btn.SetAutoRaise(true)
 		btn.SetFocusPolicy(qtcore.NoFocus)
 		btn.SetContextMenuPolicy(qtcore.PreventContextMenu)
@@ -447,6 +493,7 @@ func (pb *PathBar) rebuildCrumbs() {
 	container.SetAutoFillBackground(false)
 	pb.scroll.Viewport().SetAutoFillBackground(false)
 
-	hbar := pb.scroll.HorizontalScrollBar()
-	hbar.SetValue(hbar.Maximum())
+	// Scroll to the rightmost (current) segment after Qt completes the container layout.
+	pb.scrollToEnd()
+	qute.Post(pb.scrollToEnd)
 }

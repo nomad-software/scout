@@ -25,15 +25,15 @@ func MatchNormalized(q, name, relPath string) (int, bool) {
 		case len(q) == len(lowerName):
 			return 300, true
 		case idx == 0:
-			return 200 - len(lowerName)/4, true
+			return 200 - min(len(lowerName)/4, 49), true
 		default:
-			return 100 - min(idx, 50) - len(lowerName)/4, true
+			return 140 - min(idx, 40) - min(len(lowerName)/4, 30), true
 		}
 	}
 	if relPath != "" && relPath != name {
 		lowerPath := strings.ToLower(relPath)
 		if idx := strings.Index(lowerPath, q); idx >= 0 {
-			return 50 - min(idx, 40) - len(lowerPath)/4, true
+			return 60 - min(idx, 30) - min(len(lowerPath)/4, 29), true
 		}
 	}
 	return 0, false

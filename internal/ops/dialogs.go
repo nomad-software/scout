@@ -33,7 +33,16 @@ func ShowOpenWithDialog(urls []string, parentWindow unsafe.Pointer, onError func
 	}
 	kDlg := kiowidgets.NewKOpenWithDialogWithUrls(urls, parentWindow)
 	qDlg := qtwidgets.QDialogFromPtr(kDlg.Ptr(), qtcore.Borrowed)
-	defer qDlg.DeleteLater()
+	defer func() {
+		if !kDlg.Alive() {
+			return
+		}
+		if parentWindow == nil {
+			kDlg.Delete()
+		} else {
+			qDlg.DeleteLater()
+		}
+	}()
 
 	if qDlg.Exec() != int(qtwidgets.QDialogAccepted) || !kDlg.Alive() {
 		return
@@ -42,19 +51,81 @@ func ShowOpenWithDialog(urls []string, parentWindow unsafe.Pointer, onError func
 	if cmd == "" {
 		return
 	}
-	args := make([]string, 0, len(urls))
-	for _, u := range urls {
-		if p, ok := bridge.LocalPath(u); ok {
-			args = append(args, p)
-		} else {
-			args = append(args, u)
-		}
+	fullCmd := buildOpenWithCommand(cmd, urls)
+	job := kiogui.NewCommandLauncherJobWithCommand(fullCmd, parentWindow)
+	if parentWindow == nil {
+		job.Keep()
 	}
-	job := kiogui.NewCommandLauncherJobWithExecutable(cmd, args, parentWindow)
+	attachUiDelegate(job, parentWindow)
 	job.OnResult(func(j *kcoreaddons.KJob) {
-		if onError != nil && j.Error() != 0 && j.Error() != kjobKilledError {
-			onError(j.ErrorString())
+		if parentWindow == nil {
+			job.Unkeep()
+		}
+		if errMsg := jobError(j); errMsg != "" && onError != nil {
+			onError(errMsg)
 		}
 	})
 	job.Start()
+}
+
+// buildOpenWithCommand expands desktop Exec field codes (%f, %F, %u, %U) in cmd
+// (stripping unused metadata codes %i, %c, %k) or appends shell-quoted file
+// paths/URLs when no file field code is present.
+func buildOpenWithCommand(cmd string, urls []string) string {
+	paths := make([]string, 0, len(urls))
+	for _, u := range urls {
+		if p, ok := bridge.LocalPath(u); ok {
+			paths = append(paths, p)
+		} else {
+			paths = append(paths, u)
+		}
+	}
+	firstPath, firstURL := "", ""
+	if len(paths) > 0 {
+		firstPath = paths[0]
+	}
+	if len(urls) > 0 {
+		firstURL = urls[0]
+	}
+
+	var b strings.Builder
+	b.Grow(len(cmd) + 64)
+	usedTarget := false
+	for i := 0; i < len(cmd); i++ {
+		if cmd[i] != '%' || i+1 >= len(cmd) {
+			b.WriteByte(cmd[i])
+			continue
+		}
+		switch cmd[i+1] {
+		case '%':
+			b.WriteByte('%')
+			i++
+		case 'f':
+			b.WriteString(shellQuote(firstPath))
+			usedTarget = true
+			i++
+		case 'F':
+			b.WriteString(shellQuoteAll(paths))
+			usedTarget = true
+			i++
+		case 'u':
+			b.WriteString(shellQuote(firstURL))
+			usedTarget = true
+			i++
+		case 'U':
+			b.WriteString(shellQuoteAll(urls))
+			usedTarget = true
+			i++
+		case 'i', 'c', 'k':
+			// Desktop-entry metadata field codes not applicable to raw command lines.
+			i++
+		default:
+			b.WriteByte(cmd[i])
+		}
+	}
+	out := strings.TrimSpace(b.String())
+	if !usedTarget && len(paths) > 0 {
+		out += " " + shellQuoteAll(paths)
+	}
+	return out
 }

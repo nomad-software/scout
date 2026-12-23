@@ -278,3 +278,56 @@ func TestNormalizeColumnWidthsAndIOErrors(t *testing.T) {
 		t.Errorf("SaveTo under regular file expected error, got nil")
 	}
 }
+
+func TestSaveToDoesNotMutateCallerAndNormalizationEdgeCases(t *testing.T) {
+	cfg := Default()
+	cfg.View.DateFormat = "   "
+	cfg.View.ColumnWidths["bogus_pos"] = 99
+	cfg.View.ColumnAlignments["bogus_col"] = "center"
+	cfg.Keybindings["unknown_action"] = "Ctrl+9"
+
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := SaveTo(path, cfg); err != nil {
+		t.Fatalf("SaveTo: %v", err)
+	}
+
+	// Caller's maps must not be mutated by SaveTo.
+	if cfg.View.ColumnWidths["bogus_pos"] != 99 {
+		t.Errorf("SaveTo mutated caller ColumnWidths: %+v", cfg.View.ColumnWidths)
+	}
+	if cfg.View.ColumnAlignments["bogus_col"] != "center" {
+		t.Errorf("SaveTo mutated caller ColumnAlignments: %+v", cfg.View.ColumnAlignments)
+	}
+	if cfg.Keybindings["unknown_action"] != "Ctrl+9" {
+		t.Errorf("SaveTo mutated caller Keybindings: %+v", cfg.Keybindings)
+	}
+
+	// Persisted file must have normalized values and stripped bogus keys.
+	loaded, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if loaded.View.DateFormat != DefaultDateFormat {
+		t.Errorf("whitespace DateFormat normalized to %q, want %q", loaded.View.DateFormat, DefaultDateFormat)
+	}
+	if _, ok := loaded.View.ColumnWidths["bogus_pos"]; ok {
+		t.Errorf("positive bogus column width persisted: %+v", loaded.View.ColumnWidths)
+	}
+	if _, ok := loaded.View.ColumnAlignments["bogus_col"]; ok {
+		t.Errorf("bogus column alignment persisted: %+v", loaded.View.ColumnAlignments)
+	}
+	if _, ok := loaded.Keybindings["unknown_action"]; ok {
+		t.Errorf("unknown keybinding persisted: %+v", loaded.Keybindings)
+	}
+
+	// Clashes detects modifier-order variations, tabs, and literal '+' keys.
+	clashes := Clashes(map[string]string{
+		"a": "Ctrl+Shift+N",
+		"b": "Shift + Ctrl\t+ n",
+		"c": "Ctrl++",
+		"d": "ctrl + +",
+	})
+	if len(clashes) != 2 {
+		t.Fatalf("Clashes = %+v, want 2 clashes", clashes)
+	}
+}

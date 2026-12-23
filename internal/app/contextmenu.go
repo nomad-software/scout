@@ -19,7 +19,11 @@ func (w *MainWindow) showContextMenu(globalPos qtcore.QPoint, clicked *kiocore.K
 		items = []*kiocore.KFileItem{clicked}
 	}
 	menu := w.buildContextMenu(items)
-	defer menu.DeleteLater()
+	defer func() {
+		if menu.Alive() {
+			menu.DeleteLater()
+		}
+	}()
 	menu.ExecAt(globalPos)
 }
 
@@ -37,7 +41,11 @@ func (w *MainWindow) showSearchContextMenu(globalPos qtcore.QPoint, clicked *sea
 		return
 	}
 	menu := w.buildSearchContextMenu(items, *clicked)
-	defer menu.DeleteLater()
+	defer func() {
+		if menu.Alive() {
+			menu.DeleteLater()
+		}
+	}()
 	menu.ExecAt(globalPos)
 }
 
@@ -52,14 +60,9 @@ func (w *MainWindow) buildSearchContextMenu(items []*kiocore.KFileItem, clicked 
 	}
 
 	// Populate selection items first so addOpenWithMenu operates on an empty menu,
-	// then prepend "Open Containing Folder" at the top.
-	w.populateSelectionContextMenu(menu, items, defaultDir)
-	// Inline rename operates on the tree view, so disable Rename inside flat search results.
-	for _, act := range menu.Actions() {
-		if act.Text() == "Rename" {
-			act.SetEnabled(false)
-		}
-	}
+	// then prepend "Open Containing Folder" at the top. Inline rename only operates
+	// on the tree view, so disable single-item Rename inside flat search results.
+	w.populateSelectionContextMenu(menu, items, defaultDir, false)
 
 	if parentURL != "" {
 		openFolder := qtgui.NewQActionWithText("Open Containing Folder", menu)
@@ -87,11 +90,10 @@ func (w *MainWindow) buildContextMenu(items []*kiocore.KFileItem) *qtwidgets.QMe
 
 	if len(items) == 0 {
 		w.populateEmptyContextMenu(menu)
-		ensureSubmenuSpacing(menu)
 		return menu
 	}
 
-	w.populateSelectionContextMenu(menu, items, w.fileTree.TargetDirURL())
+	w.populateSelectionContextMenu(menu, items, w.fileTree.TargetDirURL(), true)
 	ensureSubmenuSpacing(menu)
 	return menu
 }
@@ -131,15 +133,17 @@ func (w *MainWindow) populateEmptyContextMenu(menu *qtwidgets.QMenu) {
 	})
 }
 
-func (w *MainWindow) populateSelectionContextMenu(menu *qtwidgets.QMenu, items []*kiocore.KFileItem, defaultDirURL string) {
+func (w *MainWindow) populateSelectionContextMenu(menu *qtwidgets.QMenu, items []*kiocore.KFileItem, defaultDirURL string, allowSingleRename bool) {
 	w.addOpenWithMenu(menu, items)
 	menu.AddSeparator()
 
+	urls := urlsFromKFileItems(items)
+
 	cutAct := menu.AddActionText("Cut")
-	cutAct.OnTriggered(func(bool) { w.CutSelected() })
+	cutAct.OnTriggered(func(bool) { ops.CopyToClipboard(urls, true) })
 
 	copyAct := menu.AddActionText("Copy")
-	copyAct.OnTriggered(func(bool) { w.CopySelected() })
+	copyAct.OnTriggered(func(bool) { ops.CopyToClipboard(urls, false) })
 
 	pasteTarget := defaultDirURL
 	isSingleFolder := len(items) == 1 && items[0].IsDir()
@@ -157,15 +161,23 @@ func (w *MainWindow) populateSelectionContextMenu(menu *qtwidgets.QMenu, items [
 	menu.AddSeparator()
 
 	renameLabel := "Rename"
+	canRename := len(items) >= 1 && allowSingleRename
 	if len(items) > 1 {
 		renameLabel = "Batch Rename…"
+		canRename = true
 	}
 	renameAct := menu.AddActionText(renameLabel)
-	renameAct.SetEnabled(len(items) >= 1)
-	renameAct.OnTriggered(func(bool) { w.RenameSelected() })
+	renameAct.SetEnabled(canRename)
+	renameAct.OnTriggered(func(bool) {
+		if len(items) > 1 {
+			w.showBatchRename(items)
+			return
+		}
+		w.RenameSelected()
+	})
 
 	trashAct := menu.AddActionText("Move to Trash")
-	trashAct.OnTriggered(func(bool) { w.TrashSelected() })
+	trashAct.OnTriggered(func(bool) { w.trashURLs(urls) })
 
 	w.appendCustomActions(menu, items, pasteTarget)
 
@@ -175,6 +187,18 @@ func (w *MainWindow) populateSelectionContextMenu(menu *qtwidgets.QMenu, items [
 	propsAct.OnTriggered(func(bool) {
 		ops.ShowProperties(items, w.loadedURL, w.win.Ptr())
 	})
+}
+
+func urlsFromKFileItems(items []*kiocore.KFileItem) []string {
+	urls := make([]string, 0, len(items))
+	for _, it := range items {
+		if it != nil && !it.IsNull() {
+			if u := it.Url(); u != "" {
+				urls = append(urls, u)
+			}
+		}
+	}
+	return urls
 }
 
 // addOpenWithMenu adds a single "Open With" submenu populated via KDE's

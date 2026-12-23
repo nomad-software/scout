@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -211,5 +212,45 @@ func TestWalkRelativeRootAndPreCancelledNoCallback(t *testing.T) {
 	// Empty query matches everything with score 0 (Walk handles empty queries before matching).
 	if score, ok := Match("   ", "target.txt", "target.txt"); !ok || score != 0 {
 		t.Errorf("Match(empty) = (%d, %v), want (0, true)", score, ok)
+	}
+}
+
+func TestWalkSymlinkedRootAndScoreTiers(t *testing.T) {
+	realRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(realRoot, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realRoot, "sub", "needle.txt"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	linkRoot := filepath.Join(t.TempDir(), "linked-root")
+	if err := os.Symlink(realRoot, linkRoot); err != nil {
+		t.Fatal(err)
+	}
+
+	// Searching inside a symlinked RootDir must descend and find matches.
+	p := Walk(context.Background(), Options{RootDir: linkRoot, Query: "needle"}, nil)
+	if !p.Done || len(p.Results) != 1 || p.Results[0].Name != "needle.txt" {
+		t.Fatalf("Walk on symlinked root = %+v, want 1 match needle.txt", p)
+	}
+
+	// Empty RootDir returns Done with 0 results; nil ctx is tolerated.
+	//lint:ignore SA1012 verify nil context guard
+	pEmpty := Walk(nil, Options{RootDir: "", Query: "needle"}, nil)
+	if !pEmpty.Done || len(pEmpty.Results) != 0 {
+		t.Errorf("Walk empty root = %+v", pEmpty)
+	}
+
+	// Long filenames must never invert score tiers (exact > prefix > mid-name > path).
+	longSuffix := strings.Repeat("x", 500)
+	exact, ok1 := Match("abc", "abc", "abc")
+	prefix, ok2 := Match("abc", "abc"+longSuffix, "abc"+longSuffix)
+	mid, ok3 := Match("abc", "z_abc"+longSuffix, "z_abc"+longSuffix)
+	pathOnly, ok4 := Match("abc", "other.txt", "abc/other.txt")
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		t.Fatalf("expected all tier matches to succeed")
+	}
+	if !(exact > prefix && prefix > mid && mid > pathOnly) {
+		t.Errorf("score tier inversion: exact=%d prefix=%d mid=%d path=%d", exact, prefix, mid, pathOnly)
 	}
 }

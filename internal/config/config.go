@@ -40,6 +40,19 @@ const (
 	AlignRight = "right"
 )
 
+// AlignedColumns lists the columns whose horizontal alignment is configurable.
+var AlignedColumns = []string{"size", "modified", "permissions"}
+
+// IsValidColumn reports whether key is a recognized KDirModel column key.
+func IsValidColumn(key string) bool {
+	switch key {
+	case "name", "size", "modified", "permissions", "type", "owner", "group":
+		return true
+	default:
+		return false
+	}
+}
+
 // CustomActionTarget values stored in settings.json under custom_actions[].target.
 const (
 	CustomActionAll     = "all"
@@ -215,6 +228,12 @@ func LoadFrom(path string) (Settings, error) {
 
 // SaveTo writes settings as formatted JSON to path atomically.
 func SaveTo(path string, cfg Settings) error {
+	// Clone reference fields so normalization never mutates the caller's maps or slices.
+	cfg.View.Columns = slices.Clone(cfg.View.Columns)
+	cfg.View.ColumnWidths = maps.Clone(cfg.View.ColumnWidths)
+	cfg.View.ColumnAlignments = maps.Clone(cfg.View.ColumnAlignments)
+	cfg.CustomActions = slices.Clone(cfg.CustomActions)
+	cfg.Keybindings = maps.Clone(cfg.Keybindings)
 	cfg.normalize()
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -268,13 +287,11 @@ func (s *Settings) normalize() {
 	default:
 		s.View.SizeFormat = def.View.SizeFormat
 	}
-	s.View.DateFormat = MigrateLegacyDateFormat(s.View.DateFormat)
+	s.View.DateFormat = strings.TrimSpace(MigrateLegacyDateFormat(strings.TrimSpace(s.View.DateFormat)))
 	if s.View.DateFormat == "" {
 		s.View.DateFormat = def.View.DateFormat
 	}
-	switch s.View.SortColumn {
-	case "name", "size", "modified", "type", "permissions", "owner", "group":
-	default:
+	if !IsValidColumn(s.View.SortColumn) {
 		s.View.SortColumn = def.View.SortColumn
 	}
 	switch s.View.SortOrder {
@@ -289,14 +306,11 @@ func (s *Settings) normalize() {
 		cleaned := make([]string, 0, len(s.View.Columns)+1)
 		hasName := false
 		for _, c := range s.View.Columns {
-			switch c {
-			case "name", "size", "modified", "permissions", "type", "owner", "group":
-				if !seen[c] {
-					seen[c] = true
-					cleaned = append(cleaned, c)
-					if c == "name" {
-						hasName = true
-					}
+			if IsValidColumn(c) && !seen[c] {
+				seen[c] = true
+				cleaned = append(cleaned, c)
+				if c == "name" {
+					hasName = true
 				}
 			}
 		}
@@ -309,6 +323,10 @@ func (s *Settings) normalize() {
 		s.View.ColumnWidths = def.View.ColumnWidths
 	} else {
 		for k, w := range s.View.ColumnWidths {
+			if !IsValidColumn(k) && k != "trailing" {
+				delete(s.View.ColumnWidths, k)
+				continue
+			}
 			if w <= 0 {
 				if dw, ok := def.View.ColumnWidths[k]; ok {
 					s.View.ColumnWidths[k] = dw
@@ -319,16 +337,18 @@ func (s *Settings) normalize() {
 		}
 	}
 	s.View.ColumnWidths["trailing"] = DefaultTrailingWidth
-	if s.View.ColumnAlignments == nil {
-		s.View.ColumnAlignments = make(map[string]string, len(def.View.ColumnAlignments))
-	}
-	for _, col := range []string{"size", "modified", "permissions"} {
-		switch s.View.ColumnAlignments[col] {
-		case AlignLeft, AlignRight:
-		default:
-			s.View.ColumnAlignments[col] = DefaultColumnAlignment(col)
+	cleanAlign := make(map[string]string, len(AlignedColumns))
+	for _, col := range AlignedColumns {
+		align := DefaultColumnAlignment(col)
+		if s.View.ColumnAlignments != nil {
+			switch s.View.ColumnAlignments[col] {
+			case AlignLeft, AlignRight:
+				align = s.View.ColumnAlignments[col]
+			}
 		}
+		cleanAlign[col] = align
 	}
+	s.View.ColumnAlignments = cleanAlign
 	switch s.UI.Theme {
 	case ThemeSystem, ThemeLight, ThemeDark:
 	default:
@@ -376,10 +396,28 @@ func (s *Settings) normalize() {
 	}
 }
 
-// normalizeShortcut puts a shortcut in the form shortcuts are compared in:
-// without spaces, in lower case.
+// normalizeShortcut puts a shortcut in a canonical form for clash comparison:
+// whitespace stripped, lower-cased, and modifiers sorted before the key.
 func normalizeShortcut(s string) string {
-	return strings.ToLower(strings.ReplaceAll(s, " ", ""))
+	compact := strings.ToLower(strings.Join(strings.Fields(s), ""))
+	if compact == "" {
+		return ""
+	}
+	// Preserve a literal "+" key (e.g. "+" or "ctrl++").
+	hasTrailingPlus := strings.HasSuffix(compact, "++")
+	if hasTrailingPlus {
+		compact = strings.TrimSuffix(compact, "+")
+	}
+	parts := strings.Split(compact, "+")
+	if hasTrailingPlus {
+		parts = append(parts, "+")
+	}
+	if len(parts) <= 2 {
+		return strings.Join(parts, "+")
+	}
+	mods := parts[:len(parts)-1]
+	slices.Sort(mods)
+	return strings.Join(append(mods, parts[len(parts)-1]), "+")
 }
 
 // Clash is a shortcut that more than one action has.

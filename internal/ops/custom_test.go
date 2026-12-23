@@ -79,4 +79,36 @@ func TestBuildCustomCommand(t *testing.T) {
 			t.Errorf("output = %q, want %q", string(out), "% %z /tmp\n")
 		}
 	})
+
+	t.Run("escaped percent does not suppress positional args", func(t *testing.T) {
+		shell, argv := BuildCustomCommand("printf '%%d|%s\\n'", paths[:1], urls[:1], "/tmp")
+		out, err := exec.Command(shell, argv...).Output()
+		if err != nil {
+			t.Fatalf("exec failed: %v", err)
+		}
+		if string(out) != "%d|/tmp/hello world.txt\n" {
+			t.Errorf("output = %q, want %q", string(out), "%d|/tmp/hello world.txt\n")
+		}
+	})
+
+	t.Run("single-quoted $1 does not suppress positional args", func(t *testing.T) {
+		if usesPositionalArgs(`awk '{print $1}'`) {
+			t.Errorf("usesPositionalArgs(awk '{print $1}') = true, want false")
+		}
+		if !usesPositionalArgs(`cp "$1" "$2"`) || !usesPositionalArgs(`echo "${*}"`) || !usesPositionalArgs(`echo $2`) {
+			t.Errorf("usesPositionalArgs missed unquoted/double-quoted positional parameters")
+		}
+	})
+
+	t.Run("buildOpenWithCommand expands desktop Exec codes and flags", func(t *testing.T) {
+		if got := buildOpenWithCommand("kate -b %U %i %c %k", urls); got != "kate -b 'file:///tmp/hello%20world.txt' 'file:///tmp/it'\\''s.txt'" {
+			t.Errorf("buildOpenWithCommand(kate %%U) = %q", got)
+		}
+		if got := buildOpenWithCommand("vim -R", urls[:1]); got != "vim -R '/tmp/hello world.txt'" {
+			t.Errorf("buildOpenWithCommand(vim -R) = %q", got)
+		}
+		if got := buildOpenWithCommand("tool %f", urls); got != "tool '/tmp/hello world.txt'" {
+			t.Errorf("buildOpenWithCommand(tool %%f) = %q", got)
+		}
+	})
 }

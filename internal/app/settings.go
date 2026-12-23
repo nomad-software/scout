@@ -59,11 +59,8 @@ type settingsDialog struct {
 	showHidden       *qtwidgets.QCheckBox
 	showFolderSizes  *qtwidgets.QCheckBox
 	sizeFormat       *qtwidgets.QComboBox
-	dateFormatPreset *qtwidgets.QComboBox
 	dateFormatInput  *qtwidgets.QLineEdit
-	datePreview      *qtwidgets.QLabel
 	searchMaxDepth   *qtwidgets.QSpinBox
-	columnsTable     *qtwidgets.QTableWidget
 	columns          map[string]columnRow
 	actionsTable     *qtwidgets.QTableWidget
 	customActions    []config.CustomAction
@@ -222,7 +219,6 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	}
 	presetBox.AddItem("Custom")
 	presetBox.SetCurrentIndex(matchedIdx)
-	s.dateFormatPreset = presetBox
 	df.AddRowText("Preset:", presetBox)
 
 	fmtInput := qtwidgets.NewQLineEdit(nil)
@@ -236,7 +232,6 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	previewSample := time.Now().Local()
 	preview := qtwidgets.NewQLabelWithText(config.FormatTime(previewSample, cfg.View.DateFormat), nil)
 	preview.SetObjectName("settingsDatePreview")
-	s.datePreview = preview
 	df.AddRowText("Preview:", preview)
 
 	syncingDate := false
@@ -300,7 +295,6 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	colsHdr.SetSectionResizeMode(1, qtwidgets.QHeaderViewResizeToContents)
 	colsHdr.SetSectionResizeMode(2, qtwidgets.QHeaderViewResizeToContents)
 
-	s.columnsTable = colsTable
 	s.columns = make(map[string]columnRow, 4)
 
 	columnSpecs := []struct {
@@ -417,8 +411,26 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	actBtnRow.AddWidget(downActBtn)
 	al.AddLayout(actBtnRow)
 
+	selectedActionRow := func() int {
+		if sel := actionsTable.SelectionModel(); sel != nil {
+			rows := sel.SelectedRows()
+			if len(rows) > 0 {
+				r := rows[0].Row()
+				if r >= 0 && r < len(s.customActions) {
+					return r
+				}
+			}
+			return -1
+		}
+		r := actionsTable.CurrentRow()
+		if r >= 0 && r < len(s.customActions) {
+			return r
+		}
+		return -1
+	}
+
 	updateActButtons := func() {
-		row := actionsTable.CurrentRow()
+		row := selectedActionRow()
 		valid := row >= 0 && row < len(s.customActions)
 		editActBtn.SetEnabled(valid)
 		removeActBtn.SetEnabled(valid)
@@ -436,7 +448,11 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 			actionsTable.SetItem(r, 2, qtwidgets.NewQTableWidgetItemWithText(act.Command))
 		}
 		if selectRow >= 0 && selectRow < len(s.customActions) {
+			actionsTable.SetCurrentCell(selectRow, 0)
 			actionsTable.SelectRow(selectRow)
+		} else {
+			actionsTable.ClearSelection()
+			actionsTable.SetCurrentCell(-1, -1)
 		}
 		updateActButtons()
 	}
@@ -444,7 +460,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 
 	actionsTable.OnItemSelectionChanged(updateActButtons)
 	editSelectedAction := func() {
-		row := actionsTable.CurrentRow()
+		row := selectedActionRow()
 		if row < 0 || row >= len(s.customActions) {
 			return
 		}
@@ -462,7 +478,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	})
 	editActBtn.OnClicked(func(bool) { editSelectedAction() })
 	removeActBtn.OnClicked(func(bool) {
-		row := actionsTable.CurrentRow()
+		row := selectedActionRow()
 		if row < 0 || row >= len(s.customActions) {
 			return
 		}
@@ -474,7 +490,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		s.refreshActions(next)
 	})
 	upActBtn.OnClicked(func(bool) {
-		row := actionsTable.CurrentRow()
+		row := selectedActionRow()
 		if row <= 0 || row >= len(s.customActions) {
 			return
 		}
@@ -482,7 +498,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		s.refreshActions(row - 1)
 	})
 	downActBtn.OnClicked(func(bool) {
-		row := actionsTable.CurrentRow()
+		row := selectedActionRow()
 		if row < 0 || row >= len(s.customActions)-1 {
 			return
 		}
@@ -541,19 +557,25 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		dfmt := strings.TrimSpace(fmtInput.Text())
 		if dfmt == "" {
 			dfmt = config.DefaultDateFormat
+			fmtInput.SetText(dfmt)
 		}
-		hiddenChanged := w.cfg.View.ShowHidden != showHidden.IsChecked()
-		depthChanged := w.cfg.Search.MaxDepth != searchMaxDepth.Value()
-		w.cfg.View.ShowHidden = showHidden.IsChecked()
-		w.cfg.View.ShowFolderSizes = showFolderSizes.IsChecked()
-		w.cfg.View.SizeFormat = sizeFmt.value()
-		w.cfg.View.DateFormat = dfmt
-		w.cfg.View.FoldersFirst = foldersFirst.IsChecked()
-		w.cfg.Search.MaxDepth = searchMaxDepth.Value()
 
+		w.captureSettings()
+		nextCfg := w.cfg
+		hiddenChanged := nextCfg.View.ShowHidden != showHidden.IsChecked()
+		depthChanged := nextCfg.Search.MaxDepth != searchMaxDepth.Value()
+		nextCfg.View.ShowHidden = showHidden.IsChecked()
+		nextCfg.View.ShowFolderSizes = showFolderSizes.IsChecked()
+		nextCfg.View.SizeFormat = sizeFmt.value()
+		nextCfg.View.DateFormat = dfmt
+		nextCfg.View.FoldersFirst = foldersFirst.IsChecked()
+		nextCfg.Search.MaxDepth = searchMaxDepth.Value()
+
+		managedSet := map[string]bool{"name": true}
 		shownSet := map[string]bool{"name": true}
-		aligns := make(map[string]string, 3)
-		for _, key := range []string{"size", "modified", "permissions"} {
+		aligns := make(map[string]string, len(config.AlignedColumns))
+		for _, key := range config.AlignedColumns {
+			managedSet[key] = true
 			row := s.columns[key]
 			if row.shown.IsChecked() {
 				shownSet[key] = true
@@ -562,29 +584,40 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		}
 		cols := []string{"name"}
 		added := map[string]bool{"name": true}
-		for _, key := range w.cfg.View.Columns {
+		for _, key := range nextCfg.View.Columns {
+			if (!managedSet[key] || shownSet[key]) && !added[key] {
+				cols = append(cols, key)
+				added[key] = true
+			}
+		}
+		for _, key := range config.AlignedColumns {
 			if shownSet[key] && !added[key] {
 				cols = append(cols, key)
 				added[key] = true
 			}
 		}
-		for _, key := range []string{"size", "modified", "permissions"} {
-			if shownSet[key] && !added[key] {
-				cols = append(cols, key)
-				added[key] = true
-			}
-		}
-		w.cfg.View.Columns = cols
-		w.cfg.View.ColumnAlignments = aligns
-		w.cfg.CustomActions = slices.Clone(s.customActions)
-		w.cfg.Keybindings = bindings
+		nextCfg.View.Columns = cols
+		nextCfg.View.ColumnAlignments = aligns
+		nextCfg.CustomActions = slices.Clone(s.customActions)
+		nextCfg.Keybindings = bindings
 
-		themeChanged := w.cfg.UI.Theme != themeChoice.value()
-		w.cfg.UI.Theme = themeChoice.value()
+		themeChanged := nextCfg.UI.Theme != themeChoice.value()
+		nextCfg.UI.Theme = themeChoice.value()
+		nextCfg.UI.ShowToolbar = showToolbar.IsChecked()
+
+		// Persist before mutating live state so a save failure leaves in-memory settings intact.
+		if w.cfgPath != "" {
+			if err := config.SaveTo(w.cfgPath, nextCfg); err != nil {
+				qtwidgets.QMessageBoxWarning(dlg, desktop.DisplayName, "The settings could not be saved:\n"+err.Error())
+				return false
+			}
+		}
+		w.cfgLoadFailed = false
+		w.cfg = nextCfg
+
 		if themeChanged {
 			w.applyTheme()
 		}
-		w.cfg.UI.ShowToolbar = showToolbar.IsChecked()
 		if w.toolbar != nil {
 			w.toolbar.SetVisible(w.cfg.UI.ShowToolbar)
 		}
@@ -605,10 +638,8 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		}
 		w.updateFreeSpaceLabel()
 
-		if err := w.SaveSettings(); err != nil {
-			qtwidgets.QMessageBoxWarning(dlg, desktop.DisplayName, "The settings could not be saved:\n"+err.Error())
-			return false
-		}
+		// Re-capture any column width adjustments triggered by ApplyViewPrefs.
+		_ = w.SaveSettings()
 		return true
 	}
 

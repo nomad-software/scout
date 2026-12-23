@@ -12,6 +12,7 @@ import (
 	"github.com/nomad-software/scout/internal/bridge"
 	"github.com/nomad-software/scout/internal/config"
 	"github.com/nomad-software/scout/internal/ops"
+	"github.com/nomad-software/scout/internal/search"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiowidgets"
 	"github.com/nomad-software/qute"
@@ -378,7 +379,7 @@ func TestContextMenuAndCustomActions(t *testing.T) {
 	root := makeFixtureDir(t)
 	outFile := filepath.Join(t.TempDir(), "custom_action_out.txt")
 	cfgPath := filepath.Join(t.TempDir(), "settings.json")
-	shotDir := os.Getenv("SCOUT_M2_SHOT_DIR")
+	shotDir := os.Getenv("SCOUT_TEST_SHOT_DIR")
 
 	qutetest.Run(t, func() {
 		attachKIO()
@@ -1003,6 +1004,73 @@ func TestSearchContextMenuPasteTargetAndUndoRefresh(t *testing.T) {
 			return os.IsNotExist(err) && w.searchView.RowCount() == 1
 		}, 5*time.Second) {
 			t.Errorf("Undo did not remove %s and refresh search results (rows=%d)", pastedInNested, w.searchView.RowCount())
+		}
+	})
+}
+
+func TestSearchCustomActionNamedRenameAndBatchRenameInvalidStatus(t *testing.T) {
+	root := makeFixtureDir(t)
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+
+		// A user custom action literally named "Rename" must stay enabled in search
+		// context menu even though built-in single-item "Rename" is disabled.
+		w.cfg.CustomActions = []config.CustomAction{
+			{Name: "Rename", Command: "echo %f", Target: config.CustomActionAll},
+		}
+		readmeURL := bridge.NormalizeLocationURL(filepath.Join(root, "readme.md"))
+		item := kiocore.NewKFileItemWithUrl(readmeURL)
+		defer item.Delete()
+
+		menu := w.buildSearchContextMenu([]*kiocore.KFileItem{item}, search.Result{
+			Name: "readme.md",
+			URL:  readmeURL,
+		})
+		defer menu.Delete()
+
+		disabledRename, enabledRename := 0, 0
+		for _, a := range menu.Actions() {
+			if strings.ReplaceAll(a.Text(), "&", "") == "Rename" {
+				if a.IsEnabled() {
+					enabledRename++
+				} else {
+					disabledRename++
+				}
+			}
+		}
+		if disabledRename != 1 || enabledRename != 1 {
+			t.Errorf("search menu Rename actions: disabled=%d enabled=%d, want 1 built-in disabled and 1 custom enabled",
+				disabledRename, enabledRename)
+		}
+
+		// BatchRename dialog distinguishes invalid-name errors from conflicts and toggles literal mode.
+		item2 := kiocore.NewKFileItemWithUrl(bridge.NormalizeLocationURL(filepath.Join(root, "alpha")))
+		defer item2.Delete()
+		d := w.newBatchRenameDialog([]*kiocore.KFileItem{item, item2})
+		defer func() {
+			d.cleanup()
+			d.dlg.Delete()
+		}()
+		d.regexCheck.SetChecked(false)
+		d.searchEdit.SetText("readme")
+		d.replaceEdit.SetText("bad/name")
+		if d.renameBtn.IsEnabled() || !strings.Contains(d.statusLabel.Text(), "invalid name") {
+			t.Errorf("invalid name status = %q (enabled=%v), want 'invalid name' & disabled",
+				d.statusLabel.Text(), d.renameBtn.IsEnabled())
+		}
+
+		// showBatchRename returns false when fewer than 2 valid items are supplied.
+		if w.showBatchRename([]*kiocore.KFileItem{item, nil}) {
+			t.Errorf("showBatchRename with 1 valid + 1 nil item should return false")
 		}
 	})
 }

@@ -2,11 +2,13 @@ package app
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 
-	"github.com/nomad-software/scout/internal/config"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qtwidgets"
+	"github.com/nomad-software/scout/internal/config"
 )
 
 // fusionStyle is the Qt style used for explicit light and dark themes so every
@@ -54,8 +56,27 @@ func rememberSystemStyle() {
 }
 
 func hasSystemIconTheme(name string) bool {
-	info, err := os.Stat("/usr/share/icons/" + name)
-	return err == nil && info.IsDir()
+	var dirs []string
+	if dataHome := os.Getenv("XDG_DATA_HOME"); dataHome != "" && filepath.IsAbs(dataHome) {
+		dirs = append(dirs, filepath.Join(dataHome, "icons"))
+	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
+		dirs = append(dirs, filepath.Join(home, ".local", "share", "icons"))
+	}
+	dataDirs := os.Getenv("XDG_DATA_DIRS")
+	if dataDirs == "" {
+		dataDirs = "/usr/local/share:/usr/share"
+	}
+	for _, d := range filepath.SplitList(dataDirs) {
+		if d = strings.TrimSpace(d); d != "" {
+			dirs = append(dirs, filepath.Join(d, "icons"))
+		}
+	}
+	for _, base := range dirs {
+		if info, err := os.Stat(filepath.Join(base, name)); err == nil && info.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 func isBreezeIconTheme(name string) bool {

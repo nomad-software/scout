@@ -143,7 +143,7 @@ func TestWindowListsAndExpandsFolders(t *testing.T) {
 		// Capture a screenshot for visual verification.
 		shotPath := os.Getenv("SCOUT_TEST_SCREENSHOT")
 		if shotPath == "" {
-			shotPath = filepath.Join(t.TempDir(), "scout_m1.png")
+			shotPath = filepath.Join(t.TempDir(), "scout_test.png")
 		}
 		qutetest.Wait(50)
 		if err := qute.SaveScreenshot(w.QMainWindow(), shotPath); err != nil {
@@ -195,7 +195,7 @@ func TestToolbarAndPathBarLayout(t *testing.T) {
 			t.Errorf("restored window title = %q, want %q", got, want)
 		}
 
-		// Verify toolbar buttons exist in notepad style (32x32, text under icon).
+		// Verify toolbar buttons use 32x32 icons with labels underneath.
 		if w.toolbar.ToolButtonStyle() != qtcore.ToolButtonTextUnderIcon {
 			t.Errorf("toolbar style = %v, want ToolButtonTextUnderIcon", w.toolbar.ToolButtonStyle())
 		}
@@ -209,7 +209,7 @@ func TestToolbarAndPathBarLayout(t *testing.T) {
 			t.Errorf("quit toolbar label = %q, want %q", got, "Close")
 		}
 
-		// Verify New button has MenuButtonPopup with a menu (like Open in notepad).
+		// Verify New button has MenuButtonPopup with a dropdown menu.
 		newBtn := qtwidgets.QToolButtonCast(w.toolbar.WidgetForAction(w.acts["new"]))
 		if newBtn == nil || newBtn.Menu() == nil {
 			t.Errorf("New toolbar button missing popup menu")
@@ -1191,4 +1191,191 @@ func TestWindowTitle(t *testing.T) {
 			t.Errorf("windowTitle(%q) = %q, want %q", raw, got, want)
 		}
 	}
+}
+
+func findObjectByName(root *qtcore.QObject, name string) *qtcore.QObject {
+	if root == nil {
+		return nil
+	}
+	if root.ObjectName() == name {
+		return root
+	}
+	for _, c := range root.Children() {
+		if found := findObjectByName(c, name); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+func TestSettingsActionsTabButtonsAndAtomicApply(t *testing.T) {
+	root := makeFixtureDir(t)
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+
+		s := w.newSettingsDialog()
+		defer s.dlg.Delete()
+
+		editBtn := qtwidgets.QPushButtonCast(findObjectByName(s.dlg.AsQObject(), "settingsActionEdit"))
+		removeBtn := qtwidgets.QPushButtonCast(findObjectByName(s.dlg.AsQObject(), "settingsActionRemove"))
+		upBtn := qtwidgets.QPushButtonCast(findObjectByName(s.dlg.AsQObject(), "settingsActionUp"))
+		downBtn := qtwidgets.QPushButtonCast(findObjectByName(s.dlg.AsQObject(), "settingsActionDown"))
+		if editBtn == nil || removeBtn == nil || upBtn == nil || downBtn == nil {
+			t.Fatalf("missing Actions tab buttons")
+		}
+
+		// Initially no row selected -> row action buttons disabled.
+		if editBtn.IsEnabled() || removeBtn.IsEnabled() || upBtn.IsEnabled() || downBtn.IsEnabled() {
+			t.Errorf("expected all row buttons disabled with no selection")
+		}
+
+		// Add actions and refresh selecting row 1: buttons must stay enabled (CurrentRow + selection synced).
+		s.customActions = []config.CustomAction{
+			{Name: "First", Command: "echo 1", Target: config.CustomActionAll},
+			{Name: "Second", Command: "echo 2", Target: config.CustomActionFiles},
+			{Name: "Third", Command: "echo 3", Target: config.CustomActionFolders},
+		}
+		s.refreshActions(1)
+		if !editBtn.IsEnabled() || !removeBtn.IsEnabled() || !upBtn.IsEnabled() || !downBtn.IsEnabled() {
+			t.Errorf("row 1 selected: expected edit/remove/up/down all enabled (edit=%v rm=%v up=%v down=%v)",
+				editBtn.IsEnabled(), removeBtn.IsEnabled(), upBtn.IsEnabled(), downBtn.IsEnabled())
+		}
+
+		// Clicking Move Up moves "Second" to row 0, disables Move Up, keeps Edit/Remove/Down enabled.
+		qutetest.Click(upBtn)
+		if s.customActions[0].Name != "Second" {
+			t.Errorf("after Move Up: row 0 = %q, want Second", s.customActions[0].Name)
+		}
+		if upBtn.IsEnabled() || !downBtn.IsEnabled() || !editBtn.IsEnabled() || !removeBtn.IsEnabled() {
+			t.Errorf("at row 0: up=%v down=%v edit=%v rm=%v, want false/true/true/true",
+				upBtn.IsEnabled(), downBtn.IsEnabled(), editBtn.IsEnabled(), removeBtn.IsEnabled())
+		}
+
+		// Clicking Move Down moves "Second" back to row 1.
+		qutetest.Click(downBtn)
+		if s.customActions[1].Name != "Second" {
+			t.Errorf("after Move Down: row 1 = %q, want Second", s.customActions[1].Name)
+		}
+
+		// Clicking Remove deletes row 1 ("Second") and keeps next row ("Third") selected & actionable.
+		qutetest.Click(removeBtn)
+		if len(s.customActions) != 2 || s.customActions[1].Name != "Third" {
+			t.Errorf("after Remove: customActions = %+v", s.customActions)
+		}
+		if !editBtn.IsEnabled() || !removeBtn.IsEnabled() || !upBtn.IsEnabled() || downBtn.IsEnabled() {
+			t.Errorf("after Remove at last row: edit=%v rm=%v up=%v down=%v",
+				editBtn.IsEnabled(), removeBtn.IsEnabled(), upBtn.IsEnabled(), downBtn.IsEnabled())
+		}
+
+		// Clearing date format and applying resets both config and fmtInput to DefaultDateFormat.
+		s.dateFormatInput.SetText("   ")
+		if !s.apply() {
+			t.Fatalf("s.apply() failed unexpectedly")
+		}
+		if got := s.dateFormatInput.Text(); got != config.DefaultDateFormat {
+			t.Errorf("dateFormatInput after blank apply = %q, want %q", got, config.DefaultDateFormat)
+		}
+
+		// Preserving extra unmanaged columns ("type") across Settings apply.
+		w.cfg.View.Columns = []string{"name", "type", "size", "modified", "permissions"}
+		w.fileTree.ApplyViewPrefs(w.cfg.View)
+		s2 := w.newSettingsDialog()
+		defer s2.dlg.Delete()
+		if !s2.apply() {
+			t.Fatalf("s2.apply() failed")
+		}
+		foundType := false
+		for _, c := range w.cfg.View.Columns {
+			if c == "type" {
+				foundType = true
+			}
+		}
+		if !foundType {
+			t.Errorf("Settings apply dropped unmanaged 'type' column: %v", w.cfg.View.Columns)
+		}
+	})
+}
+
+func TestWindowHistoryCorruptedConfigAndDoubleDelete(t *testing.T) {
+	root := makeFixtureDir(t)
+	alpha := filepath.Join(root, "alpha")
+	beta := filepath.Join(root, "beta")
+
+	// Corrupted settings.json must NOT be silently overwritten on SaveSettings().
+	corruptPath := filepath.Join(t.TempDir(), "corrupt.json")
+	corruptBody := "{not valid json"
+	if err := os.WriteFile(corruptPath, []byte(corruptBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: corruptPath,
+		})
+		w.Show()
+
+		if err := w.SaveSettings(); err != nil {
+			t.Errorf("SaveSettings on corrupted load = %v", err)
+		}
+		after, _ := os.ReadFile(corruptPath)
+		if string(after) != corruptBody {
+			t.Errorf("corrupted settings.json was silently overwritten: %q", string(after))
+		}
+
+		// History boundary & forward truncation checks.
+		if w.GoBack() {
+			t.Errorf("GoBack() at start should return false")
+		}
+		if w.GoForward() {
+			t.Errorf("GoForward() at end should return false")
+		}
+		w.Navigate(alpha)
+		if !w.GoBack() || w.CurrentURL() != bridge.NormalizeLocationURL(root) {
+			t.Errorf("GoBack() failed: current=%q", w.CurrentURL())
+		}
+		// Navigating to beta from root truncates alpha from forward history.
+		w.Navigate(beta)
+		if w.GoForward() {
+			t.Errorf("GoForward() should be false after navigating to new branch")
+		}
+
+		// Navigating while search bar is open hides the search bar;
+		// navigating to the same URL while in search mode closes search.
+		w.Navigate(root)
+		w.toggleSearch()
+		w.searchInput.SetText("readme")
+		if !waitUntil(func() bool { return w.searchActive && w.searchView.RowCount() == 1 }, 5*time.Second) {
+			t.Fatalf("search did not activate (active=%v rows=%d)", w.searchActive, w.searchView.RowCount())
+		}
+		w.Navigate(root)
+		if w.searchActive || w.searchBar.IsVisible() {
+			t.Errorf("Navigate(currentURL) while searching should close search (active=%v visible=%v)",
+				w.searchActive, w.searchBar.IsVisible())
+		}
+
+		w.toggleSearch()
+		w.searchInput.SetText("readme")
+		qutetest.Wait(20)
+		w.Navigate(alpha)
+		if w.searchActive || w.searchBar.IsVisible() {
+			t.Errorf("Navigate(otherURL) while searching should close & hide search bar (active=%v visible=%v)",
+				w.searchActive, w.searchBar.IsVisible())
+		}
+
+		// Calling Delete() twice must be idempotent and never panic on dead timers.
+		w.Delete()
+		w.Delete()
+	})
 }

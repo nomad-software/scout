@@ -4,13 +4,13 @@ import (
 	"cmp"
 	"context"
 	"io/fs"
-	"net/url"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/nomad-software/scout/internal/bridge"
 	"github.com/nomad-software/scout/internal/config"
 )
 
@@ -84,11 +84,15 @@ func Walk(ctx context.Context, opts Options, onUpdate func(Progress)) Progress {
 	if absErr != nil {
 		rootClean = filepath.Clean(opts.RootDir)
 	}
+	// Resolve symlinks on the root directory itself so filepath.WalkDir descends
+	// into symlinked roots (e.g. ~/Documents -> /mnt/data/Documents).
+	if resolved, err := filepath.EvalSymlinks(rootClean); err == nil {
+		rootClean = resolved
+	}
 	var results []Result
 	totalHits := 0
 	dirty := false
 	lastEmit := time.Now()
-	visited := 0
 
 	emit := func(done bool) Progress {
 		sortResults(results)
@@ -112,14 +116,10 @@ func Walk(ctx context.Context, opts Options, onUpdate func(Progress)) Progress {
 	}
 
 	_ = filepath.WalkDir(rootClean, func(curPath string, d fs.DirEntry, err error) error {
-		visited++
-		if visited&31 == 0 && ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if err != nil {
-			if d != nil && d.IsDir() {
-				return filepath.SkipDir
-			}
 			return nil
 		}
 		if curPath == rootClean {
@@ -132,12 +132,6 @@ func Walk(ctx context.Context, opts Options, onUpdate func(Progress)) Progress {
 		}
 		relSlash := filepath.ToSlash(relOS)
 		depth := 1 + strings.Count(relSlash, "/")
-		if depth > maxDepth {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
 
 		name := d.Name()
 		isDot := strings.HasPrefix(name, ".")
@@ -164,7 +158,7 @@ func Walk(ctx context.Context, opts Options, onUpdate func(Progress)) Progress {
 					RelDir:  relDir,
 					RelPath: relSlash,
 					AbsPath: curPath,
-					URL:     fileURL(curPath),
+					URL:     bridge.NormalizeLocationURL(curPath),
 					IsDir:   info.IsDir(),
 					Hidden:  hasHiddenComponent(relSlash),
 					Size:    size,
@@ -222,8 +216,4 @@ func hasHiddenComponent(relSlash string) bool {
 		}
 	}
 	return false
-}
-
-func fileURL(absPath string) string {
-	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(filepath.Clean(absPath))}).String()
 }

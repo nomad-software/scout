@@ -79,15 +79,12 @@ func PlanBatchRename(items []BatchRenameItem, opts BatchRenameOptions) BatchRena
 		re = regexp.MustCompile("(?i)" + regexp.QuoteMeta(opts.Search))
 	}
 
-	// Track normalized parent and original URLs in the batch so chained/swapped
-	// renames between selected items are not flagged as "already exists on disk".
+	// Track normalized parent and source URLs in the batch.
 	parents := make([]string, len(items))
-	batchSources := make(map[string]bool, len(items))
+	normURLs := make([]string, len(items))
 	for i, it := range items {
 		normURL := bridge.NormalizeLocationURL(it.URL)
-		if normURL != "" {
-			batchSources[normURL] = true
-		}
+		normURLs[i] = normURL
 		parent := bridge.NormalizeLocationURL(it.ParentURL)
 		if parent == "" {
 			parent = parentURLOf(normURL)
@@ -100,6 +97,7 @@ func PlanBatchRename(items []BatchRenameItem, opts BatchRenameOptions) BatchRena
 		return parentURL + "\x00" + name
 	}
 	targetCounts := make(map[string]int, len(items))
+	movingSources := make(map[string]bool, len(items))
 
 	for i := range plan.Entries {
 		e := &plan.Entries[i]
@@ -115,34 +113,52 @@ func PlanBatchRename(items []BatchRenameItem, opts BatchRenameOptions) BatchRena
 		}
 		e.NewName = newName
 		e.Changed = newName != e.Item.Name
-		if e.Changed {
-			if errMsg := validateFileName(newName); errMsg != "" {
-				e.Error = errMsg
-			}
+		if e.Changed && !IsValidFileName(newName) {
+			e.Error = "Invalid name"
 		}
-		targetCounts[targetKey(parents[i], e.NewName)]++
+		if e.Changed && e.Error == "" {
+			targetCounts[targetKey(parents[i], e.NewName)]++
+			if normURLs[i] != "" {
+				movingSources[normURLs[i]] = true
+			}
+		} else {
+			// Unchanged or errored items stay at their original name.
+			targetCounts[targetKey(parents[i], e.Item.Name)]++
+		}
 	}
 
 	// Detect collisions among targets in the same parent folder or with existing
-	// local files outside the batch.
-	for i := range plan.Entries {
-		e := &plan.Entries[i]
-		if !e.Changed || e.Error != "" {
-			continue
-		}
-		if targetCounts[targetKey(parents[i], e.NewName)] > 1 {
-			e.Error = "Duplicate name"
-			continue
-		}
-		if parents[i] != "" {
-			destURL := bridge.NormalizeLocationURL(JoinChildURL(parents[i], e.NewName))
-			if !batchSources[destURL] {
-				if localPath, ok := bridge.LocalPath(destURL); ok {
-					if _, err := os.Lstat(localPath); err == nil {
-						e.Error = "Already exists"
+	// local files outside the moving set. Iterate to a fixpoint so an item that
+	// fails (and therefore won't vacate its source name) also flags any item
+	// trying to move into that source name.
+	for {
+		newlyErrored := false
+		for i := range plan.Entries {
+			e := &plan.Entries[i]
+			if !e.Changed || e.Error != "" {
+				continue
+			}
+			if targetCounts[targetKey(parents[i], e.NewName)] > 1 {
+				e.Error = "Duplicate name"
+				delete(movingSources, normURLs[i])
+				newlyErrored = true
+				continue
+			}
+			if parents[i] != "" {
+				destURL := bridge.NormalizeLocationURL(JoinChildURL(parents[i], e.NewName))
+				if !movingSources[destURL] {
+					if localPath, ok := bridge.LocalPath(destURL); ok {
+						if _, err := os.Lstat(localPath); err == nil {
+							e.Error = "Already exists"
+							delete(movingSources, normURLs[i])
+							newlyErrored = true
+						}
 					}
 				}
 			}
+		}
+		if !newlyErrored {
+			break
 		}
 	}
 
@@ -157,13 +173,6 @@ func PlanBatchRename(items []BatchRenameItem, opts BatchRenameOptions) BatchRena
 	return plan
 }
 
-func validateFileName(name string) string {
-	if !IsValidFileName(name) {
-		return "Invalid name"
-	}
-	return ""
-}
-
 func replaceFirstRegex(re *regexp.Regexp, src, repl string) string {
 	loc := re.FindStringSubmatchIndex(src)
 	if loc == nil {
@@ -174,9 +183,6 @@ func replaceFirstRegex(re *regexp.Regexp, src, repl string) string {
 }
 
 func replaceLiteral(src, search, repl string, ciRe *regexp.Regexp, replaceAll bool) string {
-	if search == "" {
-		return src
-	}
 	if ciRe == nil {
 		if replaceAll {
 			return strings.ReplaceAll(src, search, repl)
@@ -217,6 +223,7 @@ func parentURLOf(rawURL string) string {
 // renameStep is one ordered atomic rename operation (fromURL -> newName in same parent).
 type renameStep struct {
 	fromURL string
+	dstURL  string
 	newName string
 	staging bool
 }
@@ -271,6 +278,16 @@ func buildRenameSteps(plan BatchRenamePlan) []renameStep {
 		return 0
 	})
 
+	hasPendingDescendant := func(srcURL string, list []pendingMove) bool {
+		prefix := srcURL + "/"
+		for _, other := range list {
+			if strings.HasPrefix(other.srcURL, prefix) {
+				return true
+			}
+		}
+		return false
+	}
+
 	steps := make([]renameStep, 0, len(pending)+2)
 	occupied := make(map[string]bool, len(pending))
 	for _, m := range pending {
@@ -280,11 +297,13 @@ func buildRenameSteps(plan BatchRenamePlan) []renameStep {
 
 	for len(pending) > 0 {
 		progressed := false
-		// Move every item whose destination is not currently occupied by another pending source.
-		next := pending[:0]
+		// Move every item whose destination is unoccupied and whose descendants
+		// have already finished moving (so parent folders never rename before
+		// chained/cycled children inside them).
+		next := make([]pendingMove, 0, len(pending))
 		for _, m := range pending {
-			if !occupied[m.dstURL] {
-				steps = append(steps, renameStep{fromURL: m.srcURL, newName: m.newName})
+			if !occupied[m.dstURL] && !hasPendingDescendant(m.srcURL, pending) {
+				steps = append(steps, renameStep{fromURL: m.srcURL, dstURL: m.dstURL, newName: m.newName})
 				delete(occupied, m.srcURL)
 				progressed = true
 			} else {
@@ -296,22 +315,29 @@ func buildRenameSteps(plan BatchRenamePlan) []renameStep {
 			continue
 		}
 
-		// Remaining entries form a cycle (e.g. a -> b, b -> a): stage pending[0] to a temp name.
+		// Remaining entries form a cycle (e.g. a -> b, b -> a): stage the deepest
+		// pending entry (pending[0], guaranteed to have no pending descendants)
+		// to a short unique temp name in the same directory.
 		m := &pending[0]
 		var tmpName, tmpURL string
 		for {
 			tmpSeq++
-			tmpName = fmt.Sprintf(".scout-batch-rename-%d-%s", tmpSeq, m.newName)
-			tmpURL = JoinChildURL(m.parentURL, tmpName)
-			if !occupied[tmpURL] {
-				if lp, ok := bridge.LocalPath(tmpURL); !ok {
-					break
-				} else if _, err := os.Lstat(lp); os.IsNotExist(err) {
-					break
-				}
+			tmpName = fmt.Sprintf(".scout-batch-rename-%d", tmpSeq)
+			tmpURL = bridge.NormalizeLocationURL(JoinChildURL(m.parentURL, tmpName))
+			if occupied[tmpURL] {
+				continue
+			}
+			lp, ok := bridge.LocalPath(tmpURL)
+			if !ok {
+				break
+			}
+			_, err := os.Lstat(lp)
+			if err != nil {
+				// Free (ENOENT) or unreadable directory — never spin infinitely.
+				break
 			}
 		}
-		steps = append(steps, renameStep{fromURL: m.srcURL, newName: tmpName, staging: true})
+		steps = append(steps, renameStep{fromURL: m.srcURL, dstURL: tmpURL, newName: tmpName, staging: true})
 		delete(occupied, m.srcURL)
 		m.srcURL = tmpURL
 		occupied[tmpURL] = true
@@ -331,33 +357,41 @@ func BatchRename(plan BatchRenamePlan, parentWindow unsafe.Pointer, onDone func(
 		return
 	}
 
+	failed := make(map[string]bool)
 	var runStep func(idx int, succeeded int, firstErr string)
 	runStep = func(idx int, succeeded int, firstErr string) {
-		if idx >= len(steps) {
-			if onDone != nil {
-				onDone(succeeded, firstErr)
+		for idx < len(steps) {
+			st := steps[idx]
+			// Skip any step whose source failed to be staged/created or whose
+			// destination is still occupied by an earlier failed move.
+			if failed[st.fromURL] || failed[st.dstURL] {
+				failed[st.fromURL] = true
+				idx++
+				continue
 			}
+			renameURL(st.fromURL, st.newName, parentWindow, func(_ string, errMsg string) {
+				if errMsg != "" {
+					if firstErr == "" {
+						firstErr = errMsg
+					}
+					failed[st.fromURL] = true
+					failed[st.dstURL] = true
+					if st.staging {
+						if onDone != nil {
+							onDone(succeeded, firstErr)
+						}
+						return
+					}
+				} else if !st.staging {
+					succeeded++
+				}
+				runStep(idx+1, succeeded, firstErr)
+			})
 			return
 		}
-		st := steps[idx]
-		renameURL(st.fromURL, st.newName, parentWindow, func(_ string, errMsg string) {
-			if errMsg != "" {
-				if firstErr == "" {
-					firstErr = errMsg
-				}
-				if st.staging {
-					// A cycle staging rename failed; continuing would collide
-					// with the still-occupied source or reference a missing temp name.
-					if onDone != nil {
-						onDone(succeeded, firstErr)
-					}
-					return
-				}
-			} else if !st.staging {
-				succeeded++
-			}
-			runStep(idx+1, succeeded, firstErr)
-		})
+		if onDone != nil {
+			onDone(succeeded, firstErr)
+		}
 	}
 	runStep(0, 0, "")
 }

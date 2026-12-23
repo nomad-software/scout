@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 )
 
@@ -59,7 +60,12 @@ func formatScaled(b, unit uint64, suffixes []string) string {
 		div *= unit
 		exp++
 	}
-	return fmt.Sprintf("%.1f %s", float64(b)/float64(div), suffixes[exp])
+	val := float64(b) / float64(div)
+	if math.Round(val*10)/10 >= float64(unit) && exp < len(suffixes)-1 {
+		val /= float64(unit)
+		exp++
+	}
+	return fmt.Sprintf("%.1f %s", val, suffixes[exp])
 }
 
 func formatExactBytes(b uint64) string {

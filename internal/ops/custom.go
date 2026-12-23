@@ -143,23 +143,59 @@ func RunCustomAction(act config.CustomAction, items []*kiocore.KFileItem, dirURL
 			}
 			return
 		}
-		_ = c.Wait()
+		if err := c.Wait(); err != nil && onError != nil {
+			msg := err.Error()
+			qute.Post(func() { onError(act.Name + ": " + msg) })
+		}
 	}()
 }
 
+// hasPlaceholder scans cmd for unescaped %f, %F, %u, %U, or %d placeholders
+// (skipping escaped %% pairs).
 func hasPlaceholder(cmd string) bool {
-	for _, ph := range []string{"%f", "%F", "%u", "%U", "%d"} {
-		if strings.Contains(cmd, ph) {
+	for i := 0; i < len(cmd); i++ {
+		if cmd[i] != '%' || i+1 >= len(cmd) {
+			continue
+		}
+		switch cmd[i+1] {
+		case '%':
+			i++
+		case 'f', 'F', 'u', 'U', 'd':
 			return true
 		}
 	}
 	return false
 }
 
+// usesPositionalArgs reports whether cmd references shell positional parameters
+// ($@, $*, $1-$9, or ${@}/${*}/${1..9}) outside of single-quoted literals.
 func usesPositionalArgs(cmd string) bool {
-	for _, tok := range []string{"$@", "$*", "$1", "${1", "${@"} {
-		if strings.Contains(cmd, tok) {
+	inSingle := false
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		if c == '\'' {
+			inSingle = !inSingle
+			continue
+		}
+		if inSingle {
+			continue
+		}
+		if c == '\\' && i+1 < len(cmd) {
+			i++
+			continue
+		}
+		if c != '$' || i+1 >= len(cmd) {
+			continue
+		}
+		next := cmd[i+1]
+		if next == '@' || next == '*' || (next >= '1' && next <= '9') {
 			return true
+		}
+		if next == '{' && i+2 < len(cmd) {
+			inner := cmd[i+2]
+			if inner == '@' || inner == '*' || (inner >= '1' && inner <= '9') {
+				return true
+			}
 		}
 	}
 	return false

@@ -8,6 +8,7 @@ import (
 
 	"github.com/nomad-software/scout/internal/config"
 	"github.com/nomad-software/qute"
+	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qtwidgets"
 	"github.com/nomad-software/qute/qutetest"
@@ -287,6 +288,51 @@ func TestApplyIconThemeSwitchesSymmetrically(t *testing.T) {
 		applyIconTheme(config.ThemeSystem)
 		if got := qtgui.QIconThemeName(); got != "breeze" {
 			t.Errorf("System restore = %q, want breeze", got)
+		}
+	})
+}
+
+func TestToolbarIconEngineEdgeCases(t *testing.T) {
+	qutetest.Run(t, func() {
+		// Missing icon returns a null QIcon cleanly.
+		missing := toolbarIcon("nonexistent-icon-name")
+		if !missing.IsNull() {
+			t.Errorf("toolbarIcon(missing) should be null")
+		}
+		missing.Delete()
+
+		// Valid SVG icon renders non-null pixmap, guards 0x0 size, and clones cleanly.
+		ic := toolbarIcon("search")
+		defer ic.Delete()
+		if ic.IsNull() {
+			t.Fatalf("toolbarIcon(search) returned null icon")
+		}
+		pm := ic.Pixmap(qtcore.QSize{Width: 24, Height: 24})
+		if pm.IsNull() || pm.Width() != 24 || pm.Height() != 24 {
+			t.Errorf("icon pixmap = (%v, %dx%d), want 24x24", pm.IsNull(), pm.Width(), pm.Height())
+		}
+		pm.Delete()
+
+		zeroPM := ic.Pixmap(qtcore.QSize{Width: 0, Height: 0})
+		if !zeroPM.IsNull() {
+			t.Errorf("0x0 icon pixmap should be null")
+		}
+		zeroPM.Delete()
+
+		// Disabled mode colour preserves alpha channel as opacity.
+		origPal := qtgui.QGuiApplicationPalette()
+		pal := qtgui.QGuiApplicationPalette()
+		defer func() {
+			qtwidgets.QApplicationSetPalette(origPal)
+			origPal.Delete()
+			pal.Delete()
+		}()
+		semi := qtgui.QColor{R: 20, G: 30, B: 40, A: 128}
+		pal.SetGroupColor(qtgui.QPaletteDisabled, qtgui.QPaletteWindowText, semi)
+		qtwidgets.QApplicationSetPalette(pal)
+		col, op := iconColour(qtgui.QIconDisabled)
+		if col != "#141e28" || op < 0.49 || op > 0.51 {
+			t.Errorf("iconColour(Disabled) = (%q, %.2f), want (#141e28, ~0.50)", col, op)
 		}
 	})
 }

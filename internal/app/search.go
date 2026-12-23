@@ -48,6 +48,9 @@ func (m *searchResultsModel) setResults(results []search.Result) {
 
 func (m *searchResultsModel) applyPrefs(prefs config.ViewSettings) {
 	m.prefs = prefs
+	if !m.Alive() {
+		return
+	}
 	if len(m.results) > 0 {
 		tl := m.Index(0, 0)
 		br := m.Index(len(m.results)-1, searchColCount-1)
@@ -225,6 +228,21 @@ func (d *searchRowDelegate) Paint(painter *qtgui.QPainter, option *qtwidgets.QSt
 	d.Super().Paint(painter, option, index)
 }
 
+type themeChangeFilter struct {
+	qtcore.QObjectBase
+	onChange func()
+}
+
+func (f *themeChangeFilter) EventFilter(_ *qtcore.QObject, ev *qtcore.QEvent) bool {
+	switch ev.Type() {
+	case qtcore.QEventApplicationPaletteChange, qtcore.QEventThemeChange:
+		if f.onChange != nil {
+			f.onChange()
+		}
+	}
+	return false
+}
+
 // searchResultsView displays ranked recursive search results in a flat
 // native table view matching FileTree's look and keyboard ergonomics.
 type searchResultsView struct {
@@ -266,17 +284,16 @@ func newSearchResultsView(parent qtwidgets.QWidgetLike, prefs config.ViewSetting
 	view.SetColumnWidth(searchColName, 260)
 	view.SetColumnWidth(searchColSize, 100)
 
-	noTips := &tipFilter{}
-	qtcore.NewQObjectWith(noTips, view)
-	view.InstallEventFilter(noTips)
-	view.Viewport().InstallEventFilter(noTips)
-	hdr.InstallEventFilter(noTips)
-	hdr.Viewport().InstallEventFilter(noTips)
+	suppressTooltips(view, view, view.Viewport(), hdr, hdr.Viewport())
 
 	sv := &searchResultsView{
 		view:  view,
 		model: model,
 	}
+
+	themeFilter := &themeChangeFilter{onChange: sv.ClearIconCache}
+	qtcore.NewQObjectWith(themeFilter, view)
+	view.InstallEventFilter(themeFilter)
 
 	view.OnDoubleClicked(func(idx *qtcore.QModelIndex) {
 		sv.activateIndex(idx)
@@ -335,7 +352,42 @@ func (sv *searchResultsView) Widget() *qtwidgets.QTreeView {
 }
 
 func (sv *searchResultsView) SetResults(results []search.Result) {
+	// Preserve selection across streaming search updates when the same URLs remain.
+	var prevSel map[string]bool
+	var prevCur string
+	if len(results) > 0 && sv.view.Alive() {
+		if sel := sv.SelectedResults(); len(sel) > 0 {
+			prevSel = make(map[string]bool, len(sel))
+			for _, r := range sel {
+				prevSel[r.URL] = true
+			}
+		}
+		if cur := sv.view.CurrentIndex(); cur != nil && cur.IsValid() {
+			if r, ok := sv.resultAt(cur.Row()); ok {
+				prevCur = r.URL
+			}
+		}
+	}
 	sv.model.setResults(results)
+	if len(prevSel) == 0 && prevCur == "" {
+		return
+	}
+	selModel := sv.view.SelectionModel()
+	if selModel == nil {
+		return
+	}
+	for row, r := range results {
+		idx := sv.model.Index(row, 0)
+		if idx == nil || !idx.IsValid() {
+			continue
+		}
+		if prevSel[r.URL] {
+			selModel.Select(idx, qtcore.QItemSelectionModelSelect|qtcore.QItemSelectionModelRows)
+		}
+		if r.URL == prevCur {
+			selModel.SetCurrentIndex(idx, qtcore.QItemSelectionModelNoUpdate)
+		}
+	}
 }
 
 func (sv *searchResultsView) ApplyViewPrefs(prefs config.ViewSettings) {
@@ -488,10 +540,17 @@ func (sv *searchResultsView) statusSummary(p search.Progress, sizeFmt string) st
 				bytes += r.Size
 			}
 		}
-		fmt.Fprintf(&b, " — %d selected", len(sel))
-		if files > 0 {
-			fmt.Fprintf(&b, " (%s)", config.FormatSize(bytes, sizeFmt))
-		}
+		b.WriteString(formatSelectionSuffix(len(sel), files, bytes, sizeFmt))
 	}
 	return b.String()
+}
+
+func formatSelectionSuffix(selectedCount, selectedFiles int, selectedBytes uint64, sizeFmt string) string {
+	if selectedCount <= 0 {
+		return ""
+	}
+	if selectedFiles > 0 {
+		return fmt.Sprintf(" — %d selected (%s)", selectedCount, config.FormatSize(selectedBytes, sizeFmt))
+	}
+	return fmt.Sprintf(" — %d selected", selectedCount)
 }

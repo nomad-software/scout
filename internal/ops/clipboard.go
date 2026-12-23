@@ -8,6 +8,7 @@ import (
 	"github.com/nomad-software/gokio/kiowidgets"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
+	"github.com/nomad-software/scout/internal/bridge"
 )
 
 // CopyToClipboard places urls on the system clipboard as a URI list and marks
@@ -19,10 +20,11 @@ func CopyToClipboard(urls []string, cut bool) {
 	md := qtcore.NewQMimeData()
 	qurls := make([]*qtcore.QUrl, 0, len(urls))
 	for _, raw := range urls {
-		if raw == "" {
+		norm := bridge.NormalizeLocationURL(raw)
+		if norm == "" {
 			continue
 		}
-		qurls = append(qurls, qtcore.NewQUrlWithUrl(raw))
+		qurls = append(qurls, qtcore.NewQUrlWithUrl(norm))
 	}
 	if len(qurls) == 0 {
 		md.Delete()
@@ -88,14 +90,9 @@ func Paste(destDirURL string, parentWindow unsafe.Pointer, onDone func(errMsg st
 		}
 	})
 	job.OnResult(func(j *kcoreaddons.KJob) {
-		if onDone == nil {
-			return
+		if onDone != nil {
+			onDone(jobError(j))
 		}
-		if j.Error() != 0 && j.Error() != kjobKilledError {
-			onDone(j.ErrorString())
-			return
-		}
-		onDone("")
 	})
 	return job
 }

@@ -68,7 +68,7 @@ func (w *MainWindow) newBatchRenameDialog(kitems []*kiocore.KFileItem) *batchRen
 	mutedCol := pal.Color(qtgui.QPalettePlaceholderText)
 	pal.Delete()
 
-	isDark := int(baseCol.R)+int(baseCol.G)+int(baseCol.B) < 384
+	isDark := (299*int(baseCol.R)+587*int(baseCol.G)+114*int(baseCol.B))/1000 < 128
 	errCol := qtgui.RGB(200, 40, 40)
 	errHex := "#c82828"
 	if isDark {
@@ -141,12 +141,7 @@ func (w *MainWindow) newBatchRenameDialog(kitems []*kiocore.KFileItem) *batchRen
 	hdr.SetSectionResizeMode(0, qtwidgets.QHeaderViewStretch)
 	hdr.SetSectionResizeMode(1, qtwidgets.QHeaderViewStretch)
 
-	noTips := &tipFilter{}
-	qtcore.NewQObjectWith(noTips, table)
-	table.InstallEventFilter(noTips)
-	table.Viewport().InstallEventFilter(noTips)
-	hdr.InstallEventFilter(noTips)
-	hdr.Viewport().InstallEventFilter(noTips)
+	suppressTooltips(table, table, table.Viewport(), hdr, hdr.Viewport())
 
 	d.previewTable = table
 	d.newNameItems = make([]*qtwidgets.QTableWidgetItem, len(items))
@@ -246,10 +241,25 @@ func (d *batchRenameDialog) refreshPreview() {
 		d.statusLabel.SetText("Invalid regular expression: " + d.plan.PatternError)
 	case d.plan.ErrorCount > 0:
 		d.statusLabel.SetStyleSheet(d.errorStyleCSS)
-		if d.plan.ErrorCount == 1 {
-			d.statusLabel.SetText("1 conflict — resolve before renaming.")
+		hasConflict := false
+		for _, entry := range d.plan.Entries {
+			if entry.Error == "Duplicate name" || entry.Error == "Already exists" {
+				hasConflict = true
+				break
+			}
+		}
+		if hasConflict {
+			if d.plan.ErrorCount == 1 {
+				d.statusLabel.SetText("1 conflict — resolve before renaming.")
+			} else {
+				d.statusLabel.SetText(fmt.Sprintf("%d conflicts — resolve before renaming.", d.plan.ErrorCount))
+			}
 		} else {
-			d.statusLabel.SetText(fmt.Sprintf("%d conflicts — resolve before renaming.", d.plan.ErrorCount))
+			if d.plan.ErrorCount == 1 {
+				d.statusLabel.SetText("1 invalid name — resolve before renaming.")
+			} else {
+				d.statusLabel.SetText(fmt.Sprintf("%d invalid names — resolve before renaming.", d.plan.ErrorCount))
+			}
 		}
 	case opts.Search == "":
 		d.statusLabel.SetStyleSheet("")
@@ -284,7 +294,7 @@ func (d *batchRenameDialog) cleanup() {
 }
 
 func (w *MainWindow) showBatchRename(items []*kiocore.KFileItem) bool {
-	if len(items) < 2 {
+	if len(batchItemsFromKFileItems(items)) < 2 {
 		return false
 	}
 	d := w.newBatchRenameDialog(items)

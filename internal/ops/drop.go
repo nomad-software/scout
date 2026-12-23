@@ -22,14 +22,9 @@ func Drop(dropEvent unsafe.Pointer, destDirURL string, parentWindow unsafe.Point
 		}
 	})
 	job.OnResult(func(j *kcoreaddons.KJob) {
-		if onDone == nil {
-			return
+		if onDone != nil {
+			onDone(jobError(j))
 		}
-		if j.Error() != 0 && j.Error() != kjobKilledError {
-			onDone(j.ErrorString())
-			return
-		}
-		onDone("")
 	})
 	return job
 }

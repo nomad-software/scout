@@ -38,7 +38,7 @@ var DateFormatOptions = []DateFormatOption{
 // MigrateLegacyDateFormat upgrades any legacy Go reference-date layout saved by
 // an earlier build (e.g. "02/01/2006 15:04") into standard strftime format.
 func MigrateLegacyDateFormat(format string) string {
-	if format == "" || strings.Contains(format, "%") || !strings.Contains(format, "2006") {
+	if format == "" || hasStrftimeDirective(format) || !strings.Contains(format, "2006") {
 		return format
 	}
 	r := strings.NewReplacer(
@@ -47,12 +47,19 @@ func MigrateLegacyDateFormat(format string) string {
 		"Monday", "%A",
 		"Mon", "%a",
 		"2006", "%Y",
+		"Z07:00", "%z",
+		"-0700", "%z",
 		"15", "%H",
 		"03", "%I",
 		"04", "%M",
 		"05", "%S",
 		"02", "%d",
+		"_2", "%e",
 		"01", "%m",
+		"06", "%y",
+		"1", "%-m",
+		"2", "%-d",
+		"3", "%-I",
 		"PM", "%p",
 		"pm", "%P",
 		"MST", "%Z",
@@ -61,18 +68,45 @@ func MigrateLegacyDateFormat(format string) string {
 }
 
 // FormatTime formats t using standard date/time formatting (never Go magic dates):
-//   - strftime format when '%' is present: %Y, %y, %m, %-m, %b, %B, %d, %-d,
-//     %a, %A, %H, %-H, %I, %-I, %M, %S, %p, %P, %Z, %z, %F, %T, %r, %R, %%
+//   - strftime format when a '%' directive is present: %Y, %y, %m, %-m, %b, %h,
+//     %B, %d, %-d, %e, %-e, %a, %A, %H, %-H, %k, %-k, %I, %-I, %l, %-l,
+//     %M, %-M, %S, %-S, %p, %P, %Z, %z, %F, %T, %r, %R, %%
 //   - Unicode/Qt token format otherwise: yyyy/YYYY, yy/YY, MMMM, MMM, MM, M,
 //     dddd, ddd, dd/DD, d/D, HH, H, hh, h, mm, m, ss/SS, s, AP/A, ap/a
 func FormatTime(t time.Time, format string) string {
 	if format == "" {
 		format = DefaultDateFormat
 	}
-	if strings.Contains(format, "%") {
+	if hasStrftimeDirective(format) {
 		return formatStrftime(t, format)
 	}
 	return formatTokens(t, format)
+}
+
+func isStrftimeSpec(b byte) bool {
+	switch b {
+	case '%', 'Y', 'y', 'm', 'b', 'h', 'B', 'd', 'e', 'a', 'A',
+		'H', 'k', 'I', 'l', 'M', 'S', 'p', 'P', 'Z', 'z', 'F', 'T', 'r', 'R':
+		return true
+	default:
+		return false
+	}
+}
+
+func hasStrftimeDirective(format string) bool {
+	for i := 0; i < len(format); i++ {
+		if format[i] != '%' || i+1 >= len(format) {
+			continue
+		}
+		j := i + 1
+		if format[j] == '-' && j+1 < len(format) && format[j+1] != '%' {
+			j++
+		}
+		if isStrftimeSpec(format[j]) {
+			return true
+		}
+	}
+	return false
 }
 
 func formatStrftime(t time.Time, format string) string {
@@ -91,7 +125,11 @@ func formatStrftime(t time.Time, format string) string {
 		}
 		switch format[i] {
 		case '%':
-			b.WriteByte('%')
+			if noPad {
+				b.WriteString("%-%")
+			} else {
+				b.WriteByte('%')
+			}
 		case 'Y':
 			b.WriteString(t.Format("2006"))
 		case 'y':
@@ -113,7 +151,11 @@ func formatStrftime(t time.Time, format string) string {
 				b.WriteString(t.Format("02"))
 			}
 		case 'e':
-			b.WriteString(t.Format("_2"))
+			if noPad {
+				b.WriteString(t.Format("2"))
+			} else {
+				b.WriteString(t.Format("_2"))
+			}
 		case 'a':
 			b.WriteString(t.Format("Mon"))
 		case 'A':
@@ -125,7 +167,11 @@ func formatStrftime(t time.Time, format string) string {
 				b.WriteString(t.Format("15"))
 			}
 		case 'k':
-			fmt.Fprintf(&b, "%2d", t.Hour())
+			if noPad {
+				fmt.Fprintf(&b, "%d", t.Hour())
+			} else {
+				fmt.Fprintf(&b, "%2d", t.Hour())
+			}
 		case 'I':
 			if noPad {
 				b.WriteString(t.Format("3"))
@@ -137,7 +183,11 @@ func formatStrftime(t time.Time, format string) string {
 			if hr == 0 {
 				hr = 12
 			}
-			fmt.Fprintf(&b, "%2d", hr)
+			if noPad {
+				fmt.Fprintf(&b, "%d", hr)
+			} else {
+				fmt.Fprintf(&b, "%2d", hr)
+			}
 		case 'M':
 			if noPad {
 				b.WriteString(t.Format("4"))
@@ -219,16 +269,28 @@ func formatTokens(t time.Time, format string) string {
 	b.Grow(len(format) + 16)
 	for i := 0; i < len(format); {
 		if format[i] == '\'' {
-			end := strings.IndexByte(format[i+1:], '\'')
-			if end >= 0 {
-				if end == 0 {
-					b.WriteByte('\'')
-				} else {
-					b.WriteString(format[i+1 : i+1+end])
-				}
-				i += end + 2
+			// Two consecutive quotes represent a literal single quote.
+			if i+1 < len(format) && format[i+1] == '\'' {
+				b.WriteByte('\'')
+				i += 2
 				continue
 			}
+			// Consume quoted literal until closing quote (handling '' escapes inside).
+			i++
+			for i < len(format) {
+				if format[i] == '\'' {
+					if i+1 < len(format) && format[i+1] == '\'' {
+						b.WriteByte('\'')
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				b.WriteByte(format[i])
+				i++
+			}
+			continue
 		}
 		matched := false
 		rem := format[i:]
