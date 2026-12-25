@@ -806,3 +806,43 @@ func TestTrailingColumnInteractionsAndProxyInvariants(t *testing.T) {
 		}
 	})
 }
+
+func TestFileTreeRedirection(t *testing.T) {
+	qutetest.Run(t, func() {
+		attachKIO()
+		win := qtwidgets.NewQWidget(nil)
+		defer win.Delete()
+
+		ft := New(win, config.Default().View)
+		ft.SetMainWindow(win.Ptr())
+
+		var gotOld, gotNew string
+		calls := 0
+		ft.OnRedirect(func(oldURL, newURL string) {
+			calls++
+			gotOld = oldURL
+			gotNew = newURL
+		})
+
+		udi := "mtp:udi=/org/kde/solid/udev/sys/devices/pci0000:00/0000:00:14.0/usb1/1-1"
+		ft.currentURL = udi
+
+		// Subfolder redirection for a different URL must not change the root URL.
+		ft.dirModel.DirLister().EmitRedirection("mtp:/Other/Sub", "mtp:/Other/Target")
+		if calls != 0 || ft.currentURL != udi {
+			t.Fatalf("subfolder redirection unexpectedly fired: calls=%d currentURL=%q", calls, ft.currentURL)
+		}
+
+		// Root redirection updates currentURL and invokes OnRedirect with normalized URLs.
+		ft.dirModel.DirLister().EmitRedirection(udi, "mtp:/Pixel 8/")
+		if calls != 1 || gotOld != udi || gotNew != "mtp:/Pixel%208" || ft.currentURL != "mtp:/Pixel%208" {
+			t.Errorf("root redirection: calls=%d old=%q new=%q current=%q", calls, gotOld, gotNew, ft.currentURL)
+		}
+
+		// Trailing-slash-only redirection that normalizes to the same URL is a no-op.
+		ft.dirModel.DirLister().EmitRedirection("mtp:/Pixel%208", "mtp:/Pixel 8/")
+		if calls != 1 {
+			t.Errorf("no-op trailing slash redirection incremented calls to %d", calls)
+		}
+	})
+}

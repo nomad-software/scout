@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+	"unsafe"
 
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiofilewidgets"
@@ -600,6 +601,7 @@ type FileTree struct {
 	lastSortOrder     qtcore.SortOrder
 
 	onNavigateDir func(url string)
+	onRedirect    func(oldURL, newURL string)
 	onOpenFile    func(item *kiocore.KFileItem)
 	onStatus      func(Status)
 	onPrefsChange func()
@@ -701,6 +703,19 @@ func (ft *FileTree) Widget() *qtwidgets.QTreeView {
 // OnNavigateDir registers a callback invoked when the user activates a folder (double-click or Enter).
 func (ft *FileTree) OnNavigateDir(f func(url string)) {
 	ft.onNavigateDir = f
+}
+
+// OnRedirect registers a callback invoked when KIO redirects the currently open
+// directory URL (for example, "mtp:udi=..." redirecting to "mtp:/Device/").
+func (ft *FileTree) OnRedirect(f func(oldURL, newURL string)) {
+	ft.onRedirect = f
+}
+
+// SetMainWindow parents KDirLister's error and authentication dialogs to win.
+func (ft *FileTree) SetMainWindow(win unsafe.Pointer) {
+	if ft.dirModel != nil && ft.dirModel.Alive() {
+		ft.dirModel.DirLister().SetMainWindow(win)
+	}
 }
 
 // OnOpenFile registers a callback invoked when the user activates a non-directory item.
@@ -1334,6 +1349,19 @@ func (ft *FileTree) wireSignals() {
 	dl.OnItemsAdded(func(string, []*kiocore.KFileItem) { ft.emitStatus() })
 	dl.OnItemsDeleted(func([]*kiocore.KFileItem) { ft.emitStatus() })
 	dl.OnClear(func() { ft.emitStatus() })
+	dl.OnRedirection(func(oldURL, newURL string) {
+		normOld := bridge.NormalizeLocationURL(oldURL)
+		normNew := bridge.NormalizeLocationURL(newURL)
+		if normNew == "" || normNew == ft.currentURL {
+			return
+		}
+		if normOld == "" || normOld == ft.currentURL {
+			ft.currentURL = normNew
+			if ft.onRedirect != nil {
+				ft.onRedirect(normOld, normNew)
+			}
+		}
+	})
 
 	header := ft.view.Header()
 	header.OnSortIndicatorChanged(func(section int, order qtcore.SortOrder) {

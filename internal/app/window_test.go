@@ -1379,3 +1379,65 @@ func TestWindowHistoryCorruptedConfigAndDoubleDelete(t *testing.T) {
 		w.Delete()
 	})
 }
+
+func TestWindowExternalDeviceRedirectionAndPlacesErrors(t *testing.T) {
+	root := makeFixtureDir(t)
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	if !isSameSchemeOpaqueRedirect("mtp:udi=/org/kde/solid/udev/sys/devices/usb1/1-1", "mtp:/Pixel%208") {
+		t.Errorf("expected same-scheme opaque redirect for mtp:udi -> mtp:/Pixel%%208")
+	}
+	if isSameSchemeOpaqueRedirect("file:///tmp/a", "file:///tmp/b") {
+		t.Errorf("hierarchical file:// redirect should not be treated as opaque redirect")
+	}
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+
+		udi := "mtp:udi=/org/kde/solid/udev/sys/devices/pci0000:00/0000:00:14.0/usb1/1-1"
+		w.pushHistory(udi)
+		w.loadedURL = udi
+		w.win.SetWindowTitle(windowTitle(udi))
+		w.pathBar.SetURL(udi)
+		w.updateNavButtons()
+		if w.acts["up"].IsEnabled() {
+			t.Errorf("Up action should be disabled for opaque UDI URL before redirect")
+		}
+
+		// Simulate kio_mtp redirecting the Solid UDI URL to the device's friendly MTP path.
+		w.handleRedirect(udi, "mtp:/Pixel 8/")
+		if w.CurrentURL() != "mtp:/Pixel%208" {
+			t.Errorf("CurrentURL after redirect = %q, want mtp:/Pixel%%208", w.CurrentURL())
+		}
+		if got := w.win.WindowTitle(); got != "Pixel 8" {
+			t.Errorf("WindowTitle after redirect = %q, want Pixel 8", got)
+		}
+		if !w.acts["up"].IsEnabled() {
+			t.Errorf("Up action should be enabled after redirect to mtp:/Pixel%%208")
+		}
+		if len(w.history) != 2 || w.history[w.histIndex] != "mtp:/Pixel%208" {
+			t.Errorf("history after redirect = %v (idx=%d)", w.history, w.histIndex)
+		}
+
+		// Re-activating the same MTP UDI while already on mtp:/Pixel%208 collapses the duplicate history entry.
+		w.pushHistory(udi)
+		w.loadedURL = udi
+		w.handleRedirect(udi, "mtp:/Pixel 8/")
+		if len(w.history) != 2 || w.histIndex != 1 {
+			t.Errorf("duplicate redirect history not collapsed: history=%v idx=%d", w.history, w.histIndex)
+		}
+
+		// Places model mount/unmount errors surface in the status bar.
+		w.placesMod.EmitErrorMessage("Could not mount USB Drive")
+		if got := w.win.StatusBar().CurrentMessage(); got != "Could not mount USB Drive" {
+			t.Errorf("StatusBar message after places error = %q, want %q", got, "Could not mount USB Drive")
+		}
+	})
+}

@@ -97,6 +97,10 @@ func NewWindow(opts Options) *MainWindow {
 		applyTheme(cfg.UI.Theme)
 	}
 
+	// Query KIO protocols early so opaque device URLs passed on startup
+	// (e.g. "mtp:udi=...") are recognized during startURL normalization.
+	schemes := bridge.SupportedSchemes()
+
 	startURL := bridge.NormalizeLocationURL(opts.StartURL)
 	if startURL == "" || bridge.IsExcludedScheme(startURL) {
 		home, err := os.UserHomeDir()
@@ -156,7 +160,6 @@ func NewWindow(opts Options) *MainWindow {
 	rootLayout.AddWidget(w.toolbar)
 
 	// Places model for the Places sidebar (recent schemes excluded).
-	schemes := bridge.SupportedSchemes()
 	w.placesMod = kiofilewidgets.NewKFilePlacesModel(win.Ptr())
 	w.placesMod.SetSupportedSchemes(schemes)
 
@@ -194,6 +197,7 @@ func NewWindow(opts Options) *MainWindow {
 	w.rightStack = qtwidgets.NewQStackedWidget(rightPane)
 	w.rightStack.SetObjectName("rightStack")
 	w.fileTree = tree.New(w.rightStack, cfg.View)
+	w.fileTree.SetMainWindow(win.Ptr())
 	w.searchView = newSearchResultsView(w.rightStack, cfg.View)
 	w.rightStack.AddWidget(w.fileTree.Widget())
 	w.rightStack.AddWidget(w.searchView.Widget())
@@ -651,6 +655,9 @@ func (w *MainWindow) wireSignals() {
 		w.focusActiveView()
 	})
 
+	w.placesMod.OnErrorMessage(func(msg string) {
+		w.showError(msg)
+	})
 	w.placesView.OnPlaceActivated(func(u string) {
 		w.Navigate(u)
 	})
@@ -660,6 +667,9 @@ func (w *MainWindow) wireSignals() {
 
 	w.fileTree.OnNavigateDir(func(u string) {
 		w.Navigate(u)
+	})
+	w.fileTree.OnRedirect(func(oldURL, newURL string) {
+		w.handleRedirect(oldURL, newURL)
 	})
 	w.fileTree.OnOpenFile(func(item *kiocore.KFileItem) {
 		ops.OpenURL(item.Url(), w.win.Ptr(), w.showError)
@@ -919,6 +929,36 @@ func (w *MainWindow) ShowProperties() {
 	ops.ShowProperties(w.activeSelectedItems(), w.loadedURL, w.win.Ptr())
 }
 
+func (w *MainWindow) handleRedirect(oldURL, newURL string) {
+	if !w.win.Alive() {
+		return
+	}
+	newURL = bridge.NormalizeLocationURL(newURL)
+	if newURL == "" || bridge.IsExcludedScheme(newURL) || newURL == w.loadedURL {
+		return
+	}
+	if oldURL != "" && bridge.NormalizeLocationURL(oldURL) != w.loadedURL {
+		return
+	}
+	prevURL := w.loadedURL
+	w.loadedURL = newURL
+	if w.histIndex >= 0 && w.histIndex < len(w.history) {
+		if w.histIndex > 0 && w.history[w.histIndex-1] == newURL {
+			w.history = append(w.history[:w.histIndex], w.history[w.histIndex+1:]...)
+			w.histIndex--
+		} else {
+			w.history[w.histIndex] = newURL
+		}
+	}
+	w.win.SetWindowTitle(windowTitle(newURL))
+	w.pathBar.SetURL(newURL)
+	if !isSameSchemeOpaqueRedirect(prevURL, newURL) {
+		w.placesView.SetUrl(newURL)
+	}
+	w.updateNavButtons()
+	w.refreshFreeSpace(newURL)
+}
+
 func (w *MainWindow) loadLocation(u string) {
 	if !w.win.Alive() {
 		return
@@ -1045,4 +1085,17 @@ func hasParentURL(rawURL string) bool {
 		return false
 	}
 	return strings.Trim(u.Path, "/") != ""
+}
+
+// isSameSchemeOpaqueRedirect reports whether prevURL was an opaque KIO device
+// URL (such as "mtp:udi=/org/kde/solid/...") redirecting to a hierarchical URL
+// on the same scheme (such as "mtp:/Pixel%208"). Keeping the Places sidebar URL
+// on prevURL preserves the device highlight because the Places item stores the UDI.
+func isSameSchemeOpaqueRedirect(prevURL, newURL string) bool {
+	p, err1 := url.Parse(prevURL)
+	n, err2 := url.Parse(newURL)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return p.Opaque != "" && p.Scheme != "" && strings.EqualFold(p.Scheme, n.Scheme)
 }

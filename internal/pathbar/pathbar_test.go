@@ -62,6 +62,29 @@ func TestSegmentsLocalPaths(t *testing.T) {
 				{Label: "log", URL: "sftp://nas/var/log"},
 			},
 		},
+		{
+			in: "mtp:udi=/org/kde/solid/udev/sys/devices/pci0000:00/0000:00:14.0/usb1/1-1",
+			want: []Segment{
+				{
+					Label: "mtp:udi=/org/kde/solid/udev/sys/devices/pci0000:00/0000:00:14.0/usb1/1-1",
+					URL:   "mtp:udi=/org/kde/solid/udev/sys/devices/pci0000:00/0000:00:14.0/usb1/1-1",
+				},
+			},
+		},
+		{
+			in: "mtp:/",
+			want: []Segment{
+				{Label: "mtp:/", URL: "mtp:/"},
+			},
+		},
+		{
+			in: "mtp:/Pixel 8/Internal shared storage",
+			want: []Segment{
+				{Label: "mtp:/", URL: "mtp:/"},
+				{Label: "Pixel 8", URL: "mtp:/Pixel%208"},
+				{Label: "Internal shared storage", URL: "mtp:/Pixel%208/Internal%20shared%20storage"},
+			},
+		},
 	}
 
 	for _, tc := range tests {
@@ -86,6 +109,10 @@ func TestEditableText(t *testing.T) {
 	}
 	if got := EditableText("trash:/"); got != "trash:/" {
 		t.Errorf("EditableText(trash) = %q, want trash:/", got)
+	}
+	udi := "mtp:udi=/org/kde/solid/udev/sys/devices/pci0000:00/0000:00:14.0/usb1/1-1"
+	if got := EditableText(udi); got != udi {
+		t.Errorf("EditableText(mtp udi) = %q, want %q", got, udi)
 	}
 }
 

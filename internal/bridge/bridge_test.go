@@ -28,6 +28,16 @@ func TestNormalizeLocationURL(t *testing.T) {
 		{"sftp://user@host/home/", "sftp://user@host/home"},
 		{"sftp://user@host/my dir", "sftp://user@host/my%20dir"},
 		{"SFTP://user@host/my%20dir/", "sftp://user@host/my%20dir"},
+		{"mtp:udi=/org/kde/solid/udev/sys/devices/pci0000:00/0000:00:14.0/usb1/1-1", "mtp:udi=/org/kde/solid/udev/sys/devices/pci0000:00/0000:00:14.0/usb1/1-1"},
+		{"MTP:udi=/org/kde/solid/udev/sys/devices/pci0000:00/0000:00:14.0/usb1/1-1", "mtp:udi=/org/kde/solid/udev/sys/devices/pci0000:00/0000:00:14.0/usb1/1-1"},
+		{"mtp:host=Pixel_8", "mtp:host=Pixel_8"},
+		{"mtp:/", "mtp:/"},
+		{"mtp:/Pixel 8/", "mtp:/Pixel%208"},
+		{"mtp:/Pixel 8/Internal shared storage/", "mtp:/Pixel%208/Internal%20shared%20storage"},
+		{"afc://00008110-1234/DCIM/", "afc://00008110-1234/DCIM"},
+		{"camera:/", "camera:/"},
+		{"audiocd:/?device=/dev/sr0", "audiocd:/?device=/dev/sr0"},
+		{"customusb:udi=/org/kde/solid/udev/sys/devices/usb1/1-2", "customusb:udi=/org/kde/solid/udev/sys/devices/usb1/1-2"},
 		{"", ""},
 		{"   ", ""},
 	}
@@ -44,6 +54,13 @@ func TestNormalizeLocationURL(t *testing.T) {
 	}
 	if got := NormalizeLocationURL("sub/a:/b"); !strings.HasPrefix(got, "file:///") || !strings.HasSuffix(got, "/sub/a:/b") {
 		t.Errorf("NormalizeLocationURL(sub/a:/b) = %q, want file:///.../sub/a:/b", got)
+	}
+	// Relative filenames with colons whose prefix is not a known KIO protocol stay local paths.
+	if got := NormalizeLocationURL("notes:2026"); !strings.HasPrefix(got, "file:///") || !strings.HasSuffix(got, "/notes:2026") {
+		t.Errorf("NormalizeLocationURL(notes:2026) = %q, want file:///.../notes:2026", got)
+	}
+	if got := NormalizeLocationURL("file:1"); !strings.HasPrefix(got, "file:///") || !strings.HasSuffix(got, "/file:1") {
+		t.Errorf("NormalizeLocationURL(file:1) = %q, want file:///.../file:1", got)
 	}
 
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -131,7 +148,7 @@ func TestSupportedSchemesExcludesRecentAndIncludesRequired(t *testing.T) {
 		}
 		seen[s] = true
 	}
-	for _, req := range []string{"file", "trash", "sftp", "smb", "remote", "network"} {
+	for _, req := range []string{"file", "trash", "sftp", "smb", "remote", "network", "mtp", "afc", "camera", "audiocd", "kdeconnect"} {
 		if !seen[req] {
 			t.Errorf("SupportedSchemes missing required scheme %q", req)
 		}

@@ -26,7 +26,7 @@ func Segments(rawURL string) []Segment {
 		return nil
 	}
 	u, err := url.Parse(norm)
-	if err != nil {
+	if err != nil || u.Opaque != "" {
 		return []Segment{{Label: norm, URL: norm}}
 	}
 
