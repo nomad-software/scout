@@ -347,6 +347,141 @@ func TestDragAndDropFoldersAndPlaces(t *testing.T) {
 	})
 }
 
+func TestDropPopupMenuTransientParentAndPosition(t *testing.T) {
+	// Isolate KDE config so KIO::DropJob always uses default DndBehavior (AlwaysAsk).
+	fakeHome := t.TempDir()
+	xdgCfg := filepath.Join(fakeHome, ".config")
+	if err := os.MkdirAll(xdgCfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("XDG_CONFIG_HOME", xdgCfg)
+
+	root := makeFixtureDir(t)
+	readmeURL := bridge.NormalizeLocationURL(filepath.Join(root, "readme.md"))
+	placeDestDir := t.TempDir()
+	placeDestURL := bridge.NormalizeLocationURL(placeDestDir)
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 3 }, 5*time.Second) {
+			t.Fatalf("expected 3 rows, got %d", w.Tree().RowCount())
+		}
+
+		tv := w.Tree().Widget()
+		model := tv.Model()
+		var betaCenter qtcore.QPointF
+		for row := 0; row < model.RowCount(); row++ {
+			idx := model.Index(row, 0)
+			if name, _ := idx.Data().Value().(string); name == "beta" {
+				r := tv.VisualRect(idx)
+				betaCenter = qtcore.QPointF{
+					X: float64(r.X + r.Width/2),
+					Y: float64(r.Y + r.Height/2),
+				}
+				break
+			}
+		}
+
+		makeURLMime := func(raw string) *qtcore.QMimeData {
+			md := qtcore.NewQMimeData()
+			u := qtcore.NewQUrlWithUrl(raw)
+			md.SetUrls([]*qtcore.QUrl{u})
+			u.Delete()
+			return md
+		}
+
+		findVisibleDropMenu := func() *qtwidgets.QMenu {
+			if pop := qtwidgets.QApplicationActivePopupWidget(); pop != nil {
+				if m := qtwidgets.QMenuCast(pop.AsQObject()); m != nil && m.IsVisible() {
+					return m
+				}
+			}
+			for _, tl := range qtwidgets.QApplicationTopLevelWidgets() {
+				if m := qtwidgets.QMenuCast(tl.AsQObject()); m != nil && m.IsVisible() {
+					return m
+				}
+			}
+			return nil
+		}
+
+		verifyDropMenu := func(label string, viewport *qtwidgets.QWidget, localPos qtcore.QPointF) {
+			t.Helper()
+			var menu *qtwidgets.QMenu
+			if !waitUntil(func() bool {
+				menu = findVisibleDropMenu()
+				return menu != nil
+			}, 5*time.Second) {
+				t.Fatalf("%s: drop popup menu did not appear", label)
+			}
+			defer func() {
+				if menu != nil && menu.Alive() {
+					menu.Close()
+					qutetest.Wait(20)
+				}
+			}()
+
+			winHandle := w.win.WindowHandle()
+			menuHandle := menu.WindowHandle()
+			if winHandle == nil || menuHandle == nil {
+				t.Fatalf("%s: missing window handle (win=%v menu=%v)", label, winHandle, menuHandle)
+			}
+			tp := menuHandle.TransientParent()
+			if tp == nil || tp.Ptr() != winHandle.Ptr() {
+				t.Errorf("%s: popup menu transientParent = %v, want main window handle %v", label, tp, winHandle)
+			}
+
+			wantGlobal := viewport.MapToGlobal(localPos.ToPoint())
+			gotPos := menu.Pos()
+			// Allow small style/screen clamping differences, but reject QMainWindow-offset
+			// coordinates (which are shifted by the sidebar/toolbar/pathbar/header).
+			dx := gotPos.X - wantGlobal.X
+			dy := gotPos.Y - wantGlobal.Y
+			if dx < -20 || dx > 20 || dy < -20 || dy > 20 {
+				t.Errorf("%s: popup pos = (%d,%d), want near viewport global (%d,%d)",
+					label, gotPos.X, gotPos.Y, wantGlobal.X, wantGlobal.Y)
+			}
+		}
+
+		// 1. Unmodified drop onto beta/ in FileTree pops up the Move/Copy/Link menu
+		//    with transientParent set to the main window and positioned at the viewport drop point.
+		mdTree := makeURLMime(readmeURL)
+		defer mdTree.Delete()
+		evEnter := qtgui.NewQDragEnterEventWithPointF(betaCenter, qtcore.CopyAction|qtcore.MoveAction, mdTree, qtcore.LeftButton, qtcore.NoModifier)
+		defer evEnter.Delete()
+		qtcore.QCoreApplicationSendEvent(tv.Viewport(), evEnter)
+		evMove := qtgui.NewQDragMoveEventWithPointF(betaCenter, qtcore.CopyAction|qtcore.MoveAction, mdTree, qtcore.LeftButton, qtcore.NoModifier)
+		defer evMove.Delete()
+		qtcore.QCoreApplicationSendEvent(tv.Viewport(), evMove)
+		evDrop := qtgui.NewQDropEventWithPointF(betaCenter, qtcore.CopyAction|qtcore.MoveAction, mdTree, qtcore.LeftButton, qtcore.NoModifier)
+		defer evDrop.Delete()
+		qtcore.QCoreApplicationSendEvent(tv.Viewport(), evDrop)
+		if !evDrop.IsAccepted() {
+			t.Fatalf("unmodified drop onto beta/ was not accepted (betaCenter=%+v)", betaCenter)
+		}
+		verifyDropMenu("fileTree drop", tv.Viewport(), betaCenter)
+
+		// 2. Unmodified drop onto a Place in KFilePlacesView also sets transientParent and maps viewport coords.
+		placesItemView := qtwidgets.QAbstractItemViewFromPtr(w.placesView.Ptr(), qtcore.Borrowed)
+		placePos := qtcore.QPointF{X: 24, Y: 24}
+		mdPlace := makeURLMime(readmeURL)
+		defer mdPlace.Delete()
+		evPlace := qtgui.NewQDropEventWithPointF(placePos, qtcore.CopyAction|qtcore.MoveAction, mdPlace, qtcore.LeftButton, qtcore.NoModifier)
+		defer evPlace.Delete()
+		w.placesView.EmitUrlsDropped(placeDestURL, evPlace.Ptr(), w.win.Ptr())
+		verifyDropMenu("placesView drop", placesItemView.Viewport(), placePos)
+	})
+}
+
 func TestKeyboardShortcutsPolish(t *testing.T) {
 	root := makeFixtureDir(t)
 	alphaDir := filepath.Join(root, "alpha")

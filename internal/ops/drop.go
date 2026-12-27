@@ -9,13 +9,15 @@ import (
 )
 
 // Drop runs KIO::drop for a QDropEvent targeting destDirURL, attaching a KIO UI
-// delegate and recording any resulting CopyJob in FileUndoManager for Ctrl+Z undo.
-func Drop(dropEvent unsafe.Pointer, destDirURL string, parentWindow unsafe.Pointer, onDone func(errMsg string)) *kiowidgets.DropJob {
+// delegate associated with dropWidget (the widget whose coordinate space
+// dropEvent's position is in, e.g. a view's viewport) and recording any
+// resulting CopyJob in FileUndoManager for Ctrl+Z undo.
+func Drop(dropEvent unsafe.Pointer, destDirURL string, dropWidget unsafe.Pointer, onDone func(errMsg string)) *kiowidgets.DropJob {
 	if dropEvent == nil || destDirURL == "" {
 		return nil
 	}
 	job := kiowidgets.DropWithDropJobFlag(dropEvent, destDirURL, kiowidgets.ExcludePluginsActions)
-	attachUiDelegate(job, parentWindow)
+	attachUiDelegate(job, dropWidget)
 	job.OnCopyJobStarted(func(copyJob *kiocore.CopyJob) {
 		if copyJob != nil && copyJob.Alive() {
 			kiowidgets.FileUndoManagerSelf().RecordCopyJob(copyJob)

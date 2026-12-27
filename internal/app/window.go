@@ -692,7 +692,8 @@ func (w *MainWindow) wireSignals() {
 		w.Navigate(u)
 	})
 	w.placesView.OnUrlsDropped(func(dest string, event unsafe.Pointer, _ unsafe.Pointer) {
-		w.handleDrop(dest, event)
+		placesItemView := qtwidgets.QAbstractItemViewFromPtr(w.placesView.Ptr(), qtcore.Borrowed)
+		w.handleDrop(dest, event, placesItemView.Viewport().Ptr())
 	})
 
 	w.fileTree.OnNavigateDir(func(u string) {
@@ -721,7 +722,7 @@ func (w *MainWindow) wireSignals() {
 		w.showContextMenu(globalPos, clicked)
 	})
 	w.fileTree.OnDrop(func(dest string, event *qtgui.QDropEvent) {
-		w.handleDrop(dest, event.Ptr())
+		w.handleDrop(dest, event.Ptr(), w.fileTree.Widget().Viewport().Ptr())
 	})
 	w.fileTree.OnEscape(func() {
 		if w.searchBar != nil && w.searchBar.IsVisible() {
@@ -864,8 +865,11 @@ func (w *MainWindow) Refresh() {
 	}
 }
 
-func (w *MainWindow) handleDrop(destDirURL string, dropEvent unsafe.Pointer) {
-	ops.Drop(dropEvent, destDirURL, w.win.Ptr(), func(errMsg string) {
+func (w *MainWindow) handleDrop(destDirURL string, dropEvent unsafe.Pointer, dropWidget unsafe.Pointer) {
+	if dropWidget == nil && w.win != nil && w.win.Alive() {
+		dropWidget = w.win.Ptr()
+	}
+	ops.Drop(dropEvent, destDirURL, dropWidget, func(errMsg string) {
 		if errMsg != "" {
 			w.showError(errMsg)
 		}

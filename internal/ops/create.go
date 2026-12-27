@@ -21,7 +21,8 @@ func jobError(j *kcoreaddons.KJob) string {
 }
 
 // attachUiDelegate binds KDE's default auto-handling UI delegate to job so
-// overwrite/conflict/launch dialogs are parented to parentWindow.
+// overwrite/conflict/launch dialogs and drop popup menus are associated with
+// parentWindow (including KJobWidgets::setWindow for Wayland transient parents).
 func attachUiDelegate(job interface {
 	SetUiDelegate(kcoreaddons.KJobUiDelegateLike)
 }, parentWindow unsafe.Pointer) {
@@ -30,6 +31,13 @@ func attachUiDelegate(job interface {
 	}
 	if ui := kiocore.CreateDefaultJobUiDelegateWithFlag(kcoreaddons.KJobUiDelegateAutoHandlingEnabled, parentWindow); ui != nil {
 		job.SetUiDelegate(ui)
+		// KDialogJobUiDelegate's constructor stores window before a job is attached,
+		// and setJob() does not call KJobWidgets::setWindow(). Re-calling SetWindow()
+		// after SetUiDelegate() populates KJobWidgets::window(job) so KIO::DropJob
+		// sets the popup menu's transientParent and maps drop coordinates accurately.
+		if wui := kiowidgets.JobUiDelegateCast(ui.Ptr()); wui != nil {
+			wui.SetWindow(parentWindow)
+		}
 	}
 }
 
