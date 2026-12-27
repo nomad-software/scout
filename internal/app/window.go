@@ -216,7 +216,37 @@ func NewWindow(opts Options) *MainWindow {
 	sb.SetContentsMargins(qtcore.QMargins{Left: 4, Top: 2, Right: 4, Bottom: 2})
 	w.statusLeft = qtwidgets.NewQLabel(sb)
 	w.statusLeft.SetObjectName("statusItemsLabel")
+	w.statusLeft.SetTextFormat(qtcore.PlainText)
+	w.statusLeft.SetSizePolicies(qtwidgets.QSizePolicyIgnored, qtwidgets.QSizePolicyPreferred)
 	w.statusLeft.SetContentsMargins(qtcore.QMargins{Left: 6, Top: 2, Right: 6, Bottom: 2})
+	w.statusLeft.OverridePaintEvent(func(super func(*qtgui.QPaintEvent), ev *qtgui.QPaintEvent) {
+		text := w.statusLeft.Text()
+		cr := w.statusLeft.ContentsRect()
+		if text == "" || cr.Width <= 0 {
+			super(ev)
+			return
+		}
+		fm := w.statusLeft.FontMetrics()
+		defer fm.Delete()
+		if fm.HorizontalAdvance(text) <= cr.Width {
+			super(ev)
+			return
+		}
+		elided := fm.ElidedText(text, qtcore.ElideMiddle, cr.Width)
+		qtgui.PaintOn(w.statusLeft, func(p *qtgui.QPainter) {
+			pal := w.statusLeft.Palette()
+			defer pal.Delete()
+			w.statusLeft.Style().DrawItemTextFull(
+				p,
+				cr,
+				int(w.statusLeft.Alignment()),
+				pal,
+				w.statusLeft.IsEnabled(),
+				elided,
+				w.statusLeft.ForegroundRole(),
+			)
+		})
+	})
 	sb.AddWidgetFull(w.statusLeft, 1)
 
 	w.statusRight = qtwidgets.NewQLabel(sb)
@@ -989,6 +1019,10 @@ func (w *MainWindow) updateNavButtons() {
 
 func (w *MainWindow) updateStatus(st tree.Status) {
 	if !w.win.Alive() || !w.statusLeft.Alive() || w.searchActive {
+		return
+	}
+	if st.SelectedCount == 1 && st.SelectedName != "" {
+		w.statusLeft.SetText(st.SelectedName)
 		return
 	}
 	var b strings.Builder

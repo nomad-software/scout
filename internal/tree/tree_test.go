@@ -225,18 +225,21 @@ func TestFileTreePrefsRenameActivationAndResize(t *testing.T) {
 			t.Fatalf("RowCount = %d, want 2", ft.RowCount())
 		}
 
-		if lastStatus.TotalItems != 2 {
-			t.Errorf("Status.TotalItems = %d, want 2", lastStatus.TotalItems)
+		if lastStatus.TotalItems != 2 || lastStatus.SelectedName != "" {
+			t.Errorf("initial Status = %+v, want TotalItems=2 SelectedName=\"\"", lastStatus)
 		}
 		if ft.TrailingWidth() != config.DefaultTrailingWidth {
 			t.Errorf("TrailingWidth = %d, want %d", ft.TrailingWidth(), config.DefaultTrailingWidth)
 		}
 
-		// Select row 0 ("sub") -> SelectedURLs & Enter activates directory.
+		// Select row 0 ("sub") -> SelectedURLs, Status.SelectedName, & Enter activates directory.
 		ft.FocusFirstItem()
 		qutetest.Wait(20)
 		if urls := ft.SelectedURLs(); len(urls) != 1 || urls[0] != subURL {
 			t.Errorf("SelectedURLs = %v, want [%s]", urls, subURL)
+		}
+		if lastStatus.SelectedCount != 1 || lastStatus.SelectedName != "sub" {
+			t.Errorf("folder Status = %+v, want SelectedCount=1 SelectedName=\"sub\"", lastStatus)
 		}
 
 		// Modified Return (Ctrl+Return) must NOT activate the directory.
@@ -257,10 +260,13 @@ func TestFileTreePrefsRenameActivationAndResize(t *testing.T) {
 			t.Errorf("escaped = %d, want 1", escaped)
 		}
 
-		// Select row 1 ("doc.txt") -> Enter opens file, StartRename & SetData validate names.
+		// Select row 1 ("doc.txt") -> Status.SelectedName, Enter opens file, StartRename & SetData validate names.
 		docIdx := ft.display.Index(1, 0, qtcore.NewQModelIndex())
 		ft.Widget().SelectionModel().SetCurrentIndex(docIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
 		qutetest.Wait(20)
+		if lastStatus.SelectedCount != 1 || lastStatus.SelectedFiles != 1 || lastStatus.SelectedName != "doc.txt" {
+			t.Errorf("file Status = %+v, want SelectedCount=1 SelectedFiles=1 SelectedName=\"doc.txt\"", lastStatus)
+		}
 		qutetest.Key(ft.Widget(), qtcore.Key_Return, qtcore.NoModifier)
 		if openedURL != docURL {
 			t.Errorf("Return on file opened %q, want %q", openedURL, docURL)

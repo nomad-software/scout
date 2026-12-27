@@ -25,6 +25,7 @@ type Status struct {
 	SelectedFiles int
 	SelectedDirs  int
 	SelectedBytes uint64
+	SelectedName  string
 }
 
 // trailingCol is a virtual empty column appended after all KDirModel columns
@@ -978,7 +979,8 @@ func (ft *FileTree) Status() Status {
 	st := Status{
 		TotalItems: ft.display.RowCount(qtcore.NewQModelIndex()),
 	}
-	for _, item := range ft.SelectedItems() {
+	items := ft.SelectedItems()
+	for _, item := range items {
 		st.SelectedCount++
 		if item.IsDir() {
 			st.SelectedDirs++
@@ -986,6 +988,13 @@ func (ft *FileTree) Status() Status {
 			st.SelectedFiles++
 			st.SelectedBytes += item.Size()
 		}
+	}
+	if st.SelectedCount == 1 {
+		name := items[0].Text()
+		if name == "" {
+			name = items[0].Name()
+		}
+		st.SelectedName = name
 	}
 	return st
 }
@@ -1343,6 +1352,9 @@ func (ft *FileTree) wireSignals() {
 			ft.emitStatus()
 		})
 	}
+	ft.display.OnDataChanged(func(*qtcore.QModelIndex, *qtcore.QModelIndex, []int) {
+		ft.emitStatus()
+	})
 
 	dl := ft.dirModel.DirLister()
 	dl.OnCompleted(func() { ft.emitStatus() })

@@ -668,6 +668,10 @@ func TestSizeFormatSettingUpdatesViewAndStatus(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "sample.bin"), make([]byte, 1500000), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Empty second file so multi-selection tests formatted total size in statusLeft.
+	if err := os.WriteFile(filepath.Join(root, "zero.bin"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	cfgPath := filepath.Join(t.TempDir(), "settings.json")
 
 	qutetest.Run(t, func() {
@@ -680,21 +684,21 @@ func TestSizeFormatSettingUpdatesViewAndStatus(t *testing.T) {
 		defer w.Delete()
 		w.Show()
 
-		if !waitUntil(func() bool { return w.Tree().RowCount() == 1 }, 5*time.Second) {
-			t.Errorf("expected 1 file row, got %d", w.Tree().RowCount())
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 2 }, 5*time.Second) {
+			t.Errorf("expected 2 file rows, got %d", w.Tree().RowCount())
 			return
 		}
 
 		model := w.Tree().Widget().Model()
-		// Select the file so statusLeft includes its formatted size.
-		w.Tree().Widget().SelectionModel().Select(model.Index(0, 0), qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		// Select both files so statusLeft includes the formatted multi-selection size.
+		w.Tree().Widget().SelectAll()
 		qutetest.Wait(20)
 
 		if got, _ := model.Index(0, 1).Data().Value().(string); got != "1.4 MiB" {
 			t.Errorf("default size = %q, want %q", got, "1.4 MiB")
 		}
-		if got := w.statusLeft.Text(); !strings.Contains(got, "(1.4 MiB)") {
-			t.Errorf("default statusLeft = %q, want (1.4 MiB)", got)
+		if got := w.statusLeft.Text(); got != "2 items — 2 selected (1.4 MiB)" {
+			t.Errorf("default statusLeft = %q, want %q", got, "2 items — 2 selected (1.4 MiB)")
 		}
 
 		cases := []struct {
@@ -720,8 +724,8 @@ func TestSizeFormatSettingUpdatesViewAndStatus(t *testing.T) {
 			if got, _ := model.Index(0, 1).Data().Value().(string); got != tc.wantCol {
 				t.Errorf("size column for %q = %q, want %q", tc.format, got, tc.wantCol)
 			}
-			if got := w.statusLeft.Text(); !strings.Contains(got, "("+tc.wantCol+")") {
-				t.Errorf("statusLeft for %q = %q, want (%s)", tc.format, got, tc.wantCol)
+			if got := w.statusLeft.Text(); got != "2 items — 2 selected ("+tc.wantCol+")" {
+				t.Errorf("statusLeft for %q = %q, want %q", tc.format, got, "2 items — 2 selected ("+tc.wantCol+")")
 			}
 			if hasFree {
 				wantFree := config.FormatSize(w.freeSpaceAvail, tc.format) + " free"
@@ -1438,6 +1442,189 @@ func TestWindowExternalDeviceRedirectionAndPlacesErrors(t *testing.T) {
 		w.placesMod.EmitErrorMessage("Could not mount USB Drive")
 		if got := w.win.StatusBar().CurrentMessage(); got != "Could not mount USB Drive" {
 			t.Errorf("StatusBar message after places error = %q, want %q", got, "Could not mount USB Drive")
+		}
+	})
+}
+
+func TestStatusBarSingleAndMultipleSelection(t *testing.T) {
+	root := makeFixtureDir(t)
+	longName := strings.Repeat("very-long-filename-", 10) + ".txt"
+	if err := os.WriteFile(filepath.Join(root, longName), []byte("long"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	htmlName := "<b>note.txt"
+	if err := os.WriteFile(filepath.Join(root, htmlName), []byte("tag"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 5 }, 5*time.Second) {
+			t.Fatalf("expected 5 rows, got %d", w.Tree().RowCount())
+		}
+		qutetest.Wait(20)
+
+		if got := w.statusLeft.Text(); got != "5 items" {
+			t.Errorf("initial statusLeft = %q, want %q", got, "5 items")
+		}
+		if got := w.statusLeft.TextFormat(); got != qtcore.PlainText {
+			t.Errorf("statusLeft TextFormat = %v, want PlainText", got)
+		}
+
+		tv := w.Tree().Widget()
+		model := tv.Model()
+		sel := tv.SelectionModel()
+
+		findRow := func(name string) *qtcore.QModelIndex {
+			for row := 0; row < model.RowCount(); row++ {
+				idx := model.Index(row, 0)
+				if got, _ := idx.Data().Value().(string); got == name {
+					return idx
+				}
+			}
+			t.Fatalf("row %q not found", name)
+			return nil
+		}
+
+		// Selecting a single regular file shows only its full filename (no size).
+		readmeIdx := findRow("readme.md")
+		sel.Select(readmeIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+		if got := w.statusLeft.Text(); got != "readme.md" {
+			t.Errorf("single file statusLeft = %q, want %q", got, "readme.md")
+		}
+
+		// Selecting a very long filename shows the full name without widening the window.
+		widthBefore := w.QMainWindow().Width()
+		longIdx := findRow(longName)
+		sel.Select(longIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(30)
+		if got := w.statusLeft.Text(); got != longName {
+			t.Errorf("long filename statusLeft = %q, want %q", got, longName)
+		}
+		if gotW := w.QMainWindow().Width(); gotW != widthBefore {
+			t.Errorf("window width changed from %d to %d after selecting long filename", widthBefore, gotW)
+		}
+
+		// Selecting a filename containing HTML-like markup keeps plain text verbatim.
+		htmlIdx := findRow(htmlName)
+		sel.Select(htmlIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+		if got := w.statusLeft.Text(); got != htmlName {
+			t.Errorf("html filename statusLeft = %q, want %q", got, htmlName)
+		}
+
+		// Selecting a single folder shows its full name.
+		alphaIdx := findRow("alpha")
+		sel.Select(alphaIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+		if got := w.statusLeft.Text(); got != "alpha" {
+			t.Errorf("single folder statusLeft = %q, want %q", got, "alpha")
+		}
+
+		// Selecting a single nested file inside an expanded folder shows its filename.
+		tv.Expand(alphaIdx)
+		if !waitUntil(func() bool { return model.RowCountFull(alphaIdx) == 2 }, 5*time.Second) {
+			t.Fatalf("expected 2 children in alpha, got %d", model.RowCountFull(alphaIdx))
+		}
+		var insideIdx *qtcore.QModelIndex
+		for r := 0; r < model.RowCountFull(alphaIdx); r++ {
+			idx := model.IndexFull(r, 0, alphaIdx)
+			if name, _ := idx.Data().Value().(string); name == "inside.txt" {
+				insideIdx = idx
+				break
+			}
+		}
+		if insideIdx == nil {
+			t.Fatalf("inside.txt not found under alpha")
+		}
+		sel.Select(insideIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+		if got := w.statusLeft.Text(); got != "inside.txt" {
+			t.Errorf("nested file statusLeft = %q, want %q", got, "inside.txt")
+		}
+
+		// Selecting multiple files keeps the existing item/selection count + total size format.
+		sel.Select(readmeIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		sel.Select(htmlIdx, qtcore.QItemSelectionModelSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+		if got := w.statusLeft.Text(); got != "5 items — 2 selected (19 B)" {
+			t.Errorf("multi-file statusLeft = %q, want %q", got, "5 items — 2 selected (19 B)")
+		}
+
+		// Selecting multiple folders keeps the existing item/selection count without size.
+		betaIdx := findRow("beta")
+		sel.Select(alphaIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		sel.Select(betaIdx, qtcore.QItemSelectionModelSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+		if got := w.statusLeft.Text(); got != "5 items — 2 selected" {
+			t.Errorf("multi-folder statusLeft = %q, want %q", got, "5 items — 2 selected")
+		}
+
+		// Clearing selection restores the plain item count.
+		tv.ClearSelection()
+		qutetest.Wait(20)
+		if got := w.statusLeft.Text(); got != "5 items" {
+			t.Errorf("cleared selection statusLeft = %q, want %q", got, "5 items")
+		}
+
+		// Search results view follows the same single vs multiple selection rule.
+		w.runAction("search")
+		w.searchInput.SetText(".txt")
+		if !waitUntil(func() bool { return w.searchActive && w.searchProg.Done && w.searchView.RowCount() == 4 }, 3*time.Second) {
+			t.Fatalf("expected 4 .txt search results, got active=%v done=%v rows=%d",
+				w.searchActive, w.searchProg.Done, w.searchView.RowCount())
+		}
+		if got := w.statusLeft.Text(); got != "4 matches" {
+			t.Errorf("search no-selection statusLeft = %q, want %q", got, "4 matches")
+		}
+
+		sv := w.searchView.Widget()
+		sSel := sv.SelectionModel()
+		sMod := sv.Model()
+
+		findSearchRow := func(name string) int {
+			for r := 0; r < w.searchView.RowCount(); r++ {
+				if res, ok := w.searchView.ResultAt(r); ok && res.Name == name {
+					return r
+				}
+			}
+			t.Fatalf("search result %q not found", name)
+			return -1
+		}
+
+		deepRow := findSearchRow("deep.txt")
+		insideRow := findSearchRow("inside.txt")
+		sSel.Select(sMod.Index(deepRow, 0), qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+		if got := w.statusLeft.Text(); got != "deep.txt" {
+			t.Errorf("search single-file statusLeft = %q, want %q", got, "deep.txt")
+		}
+
+		sSel.Select(sMod.Index(insideRow, 0), qtcore.QItemSelectionModelSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+		if got := w.statusLeft.Text(); got != "4 matches — 2 selected (16 B)" {
+			t.Errorf("search multi-file statusLeft = %q, want %q", got, "4 matches — 2 selected (16 B)")
+		}
+
+		// Search single-folder selection shows the folder name without a size suffix.
+		w.searchInput.SetText("beta")
+		if !waitUntil(func() bool { return w.searchActive && w.searchProg.Done && w.searchView.RowCount() == 1 }, 3*time.Second) {
+			t.Fatalf("expected 1 search result for beta, got %d", w.searchView.RowCount())
+		}
+		sSel.Select(sMod.Index(0, 0), qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		qutetest.Wait(20)
+		if got := w.statusLeft.Text(); got != "beta" {
+			t.Errorf("search single-folder statusLeft = %q, want %q", got, "beta")
 		}
 	})
 }

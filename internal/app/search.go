@@ -516,6 +516,11 @@ func (sv *searchResultsView) SelectedKFileItems() []*kiocore.KFileItem {
 }
 
 func (sv *searchResultsView) statusSummary(p search.Progress, sizeFmt string) string {
+	sel := sv.SelectedResults()
+	if len(sel) == 1 && sel[0].Name != "" {
+		return sel[0].Name
+	}
+
 	var b strings.Builder
 	switch {
 	case !p.Done && p.TotalHits == 0:
@@ -530,7 +535,6 @@ func (sv *searchResultsView) statusSummary(p search.Progress, sizeFmt string) st
 		fmt.Fprintf(&b, "%d matches", len(p.Results))
 	}
 
-	sel := sv.SelectedResults()
 	if len(sel) > 0 {
 		var files int
 		var bytes uint64
