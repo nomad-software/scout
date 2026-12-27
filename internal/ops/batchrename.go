@@ -128,9 +128,10 @@ func PlanBatchRename(items []BatchRenameItem, opts BatchRenameOptions) BatchRena
 	}
 
 	// Detect collisions among targets in the same parent folder or with existing
-	// local files outside the moving set. Iterate to a fixpoint so an item that
-	// fails (and therefore won't vacate its source name) also flags any item
-	// trying to move into that source name.
+	// files outside the moving set. Iterate to a fixpoint so an item that fails
+	// (and therefore stays at its original URL) also flags any item trying to
+	// move into that source URL on both local and remote KIO filesystems.
+	unmovedSources := make(map[string]bool)
 	for {
 		newlyErrored := false
 		for i := range plan.Entries {
@@ -141,18 +142,30 @@ func PlanBatchRename(items []BatchRenameItem, opts BatchRenameOptions) BatchRena
 			if targetCounts[targetKey(parents[i], e.NewName)] > 1 {
 				e.Error = "Duplicate name"
 				delete(movingSources, normURLs[i])
+				if normURLs[i] != "" {
+					unmovedSources[normURLs[i]] = true
+				}
 				newlyErrored = true
 				continue
 			}
 			if parents[i] != "" {
 				destURL := bridge.NormalizeLocationURL(JoinChildURL(parents[i], e.NewName))
 				if !movingSources[destURL] {
-					if localPath, ok := bridge.LocalPath(destURL); ok {
-						if _, err := os.Lstat(localPath); err == nil {
-							e.Error = "Already exists"
-							delete(movingSources, normURLs[i])
-							newlyErrored = true
+					exists := unmovedSources[destURL]
+					if !exists {
+						if localPath, ok := bridge.LocalPath(destURL); ok {
+							if _, err := os.Lstat(localPath); err == nil {
+								exists = true
+							}
 						}
+					}
+					if exists {
+						e.Error = "Already exists"
+						delete(movingSources, normURLs[i])
+						if normURLs[i] != "" {
+							unmovedSources[normURLs[i]] = true
+						}
+						newlyErrored = true
 					}
 				}
 			}
@@ -217,7 +230,7 @@ func parentURLOf(rawURL string) string {
 	u.RawPath = ""
 	u.RawQuery = ""
 	u.Fragment = ""
-	return u.String()
+	return bridge.FormatURL(u)
 }
 
 // renameStep is one ordered atomic rename operation (fromURL -> newName in same parent).

@@ -629,9 +629,9 @@ func (w *MainWindow) activeTargetDirURL() string {
 		sel := w.searchView.SelectedResults()
 		if len(sel) == 1 {
 			if sel[0].IsDir {
-				return sel[0].URL
+				return bridge.NormalizeLocationURL(sel[0].URL)
 			}
-			if up := kiocore.UpUrl(sel[0].URL); up != "" {
+			if up := bridge.NormalizeLocationURL(kiocore.UpUrl(sel[0].URL)); up != "" {
 				return up
 			}
 		}
@@ -825,6 +825,7 @@ func (w *MainWindow) wireShortcuts() {
 
 	bindSearch("copy", w.CopySelected)
 	bindSearch("cut", w.CutSelected)
+	bindSearch("paste", w.Paste)
 	bindSearch("rename", func() { w.RenameSelected() })
 	bindSearch("trash", w.TrashSelected)
 	bindSearch("undo", func() { w.Undo() })
@@ -908,7 +909,7 @@ func (w *MainWindow) CutSelected() {
 
 // Paste pastes clipboard contents into the active target directory.
 func (w *MainWindow) Paste() {
-	w.PasteInto(w.fileTree.TargetDirURL())
+	w.PasteInto(w.activeTargetDirURL())
 }
 
 // PasteInto pastes clipboard contents into destDirURL.

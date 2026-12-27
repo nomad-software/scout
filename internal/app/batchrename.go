@@ -278,18 +278,23 @@ func (d *batchRenameDialog) refreshPreview() {
 func (d *batchRenameDialog) cleanup() {
 	if d.normalFont != nil {
 		d.normalFont.Delete()
+		d.normalFont = nil
 	}
 	if d.boldFont != nil {
 		d.boldFont.Delete()
+		d.boldFont = nil
 	}
 	if d.normalBrush != nil {
 		d.normalBrush.Delete()
+		d.normalBrush = nil
 	}
 	if d.mutedBrush != nil {
 		d.mutedBrush.Delete()
+		d.mutedBrush = nil
 	}
 	if d.errorBrush != nil {
 		d.errorBrush.Delete()
+		d.errorBrush = nil
 	}
 }
 

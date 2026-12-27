@@ -265,12 +265,7 @@ func (w *MainWindow) addOpenWithMenu(menu *qtwidgets.QMenu, items []*kiocore.KFi
 		addedAny = true
 	}
 	if !addedAny {
-		urls := make([]string, 0, len(items))
-		for _, it := range items {
-			if it != nil && !it.IsNull() {
-				urls = append(urls, it.Url())
-			}
-		}
+		urls := urlsFromKFileItems(items)
 		other := openWithSub.AddActionText("Other Application…")
 		other.OnTriggered(func(bool) {
 			ops.ShowOpenWithDialog(urls, w.win.Ptr(), w.showError)

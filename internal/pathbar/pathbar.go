@@ -73,7 +73,7 @@ func Segments(rawURL string) []Segment {
 		segURL.Fragment = ""
 		out = append(out, Segment{
 			Label: part,
-			URL:   segURL.String(),
+			URL:   bridge.FormatURL(&segURL),
 		})
 	}
 	return out

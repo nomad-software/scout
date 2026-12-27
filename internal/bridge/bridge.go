@@ -232,6 +232,34 @@ func LocalPath(rawURL string) (string, bool) {
 	return filepath.Clean(u.Path), true
 }
 
+var pathSubDelimUnescaper = strings.NewReplacer(
+	"%21", "!",
+	"%27", "'",
+	"%28", "(",
+	"%29", ")",
+	"%2A", "*",
+)
+
+// FormatURL serializes u while keeping RFC 3986 path sub-delims (! ' ( ) *)
+// unescaped so paths match Qt's QUrl and KIO's KFileItem::url(). Go's net/url
+// percent-encodes those five sub-delims in paths, which causes QUrl equality
+// checks in KIO::CopyJob and KCoreDirLister to treat the same directory as two
+// different URLs (causing renamed items to disappear until KDirWatch re-lists).
+func FormatURL(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	cp := *u
+	cp.RawPath = ""
+	if cp.Path != "" {
+		escaped := cp.EscapedPath()
+		if raw := pathSubDelimUnescaper.Replace(escaped); raw != escaped {
+			cp.RawPath = raw
+		}
+	}
+	return cp.String()
+}
+
 func canonicalizeURL(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -253,7 +281,7 @@ func canonicalizeURL(rawURL string) string {
 			u.Path = cleaned
 		}
 		u.RawPath = ""
-		return u.String()
+		return FormatURL(u)
 	}
 	if len(u.Path) > 1 && strings.HasSuffix(u.Path, "/") {
 		u.Path = strings.TrimRight(u.Path, "/")
@@ -262,7 +290,7 @@ func canonicalizeURL(rawURL string) string {
 		}
 		u.RawPath = ""
 	}
-	return u.String()
+	return FormatURL(u)
 }
 
 // ColumnKey maps a KDirModel column index to its config JSON key.

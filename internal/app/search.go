@@ -55,6 +55,8 @@ func (m *searchResultsModel) applyPrefs(prefs config.ViewSettings) {
 		tl := m.Index(0, 0)
 		br := m.Index(len(m.results)-1, searchColCount-1)
 		m.EmitDataChanged(tl, br)
+		tl.Delete()
+		br.Delete()
 	}
 	m.EmitHeaderDataChanged(qtcore.Horizontal, 0, searchColCount-1)
 }
@@ -379,6 +381,9 @@ func (sv *searchResultsView) SetResults(results []search.Result) {
 	for row, r := range results {
 		idx := sv.model.Index(row, 0)
 		if idx == nil || !idx.IsValid() {
+			if idx != nil {
+				idx.Delete()
+			}
 			continue
 		}
 		if prevSel[r.URL] {
@@ -387,6 +392,7 @@ func (sv *searchResultsView) SetResults(results []search.Result) {
 		if r.URL == prevCur {
 			selModel.SetCurrentIndex(idx, qtcore.QItemSelectionModelNoUpdate)
 		}
+		idx.Delete()
 	}
 }
 
@@ -401,6 +407,8 @@ func (sv *searchResultsView) ClearIconCache() {
 		tl := m.Index(0, searchColName)
 		br := m.Index(len(m.results)-1, searchColName)
 		m.EmitDataChanged(tl, br)
+		tl.Delete()
+		br.Delete()
 	}
 }
 
@@ -462,8 +470,12 @@ func (sv *searchResultsView) FocusFirstItem() {
 	}
 	first := sv.model.Index(0, 0)
 	if first == nil || !first.IsValid() {
+		if first != nil {
+			first.Delete()
+		}
 		return
 	}
+	defer first.Delete()
 	if sel := sv.view.SelectionModel(); sel != nil {
 		sel.SetCurrentIndex(first, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
 	} else {

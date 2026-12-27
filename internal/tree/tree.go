@@ -796,8 +796,12 @@ func (ft *FileTree) StartRename() bool {
 	}
 	nameIdx := idx.SiblingAtColumn(int(kiowidgets.KDirModelName))
 	if nameIdx == nil || !nameIdx.IsValid() {
+		if nameIdx != nil {
+			nameIdx.Delete()
+		}
 		return false
 	}
+	defer nameIdx.Delete()
 	ft.view.SetCurrentIndex(nameIdx)
 	ft.view.Edit(nameIdx)
 	return true
@@ -894,9 +898,9 @@ func (ft *FileTree) TargetDirURL() string {
 	sel := ft.SelectedItems()
 	if len(sel) == 1 && sel[0] != nil && !sel[0].IsNull() {
 		if sel[0].IsDir() {
-			return sel[0].Url()
+			return bridge.NormalizeLocationURL(sel[0].Url())
 		}
-		if up := kiocore.UpUrl(sel[0].Url()); up != "" {
+		if up := bridge.NormalizeLocationURL(kiocore.UpUrl(sel[0].Url())); up != "" {
 			return up
 		}
 	}
@@ -976,8 +980,10 @@ func (ft *FileTree) SelectedItems() []*kiocore.KFileItem {
 
 // Status computes the current directory item count and selection statistics.
 func (ft *FileTree) Status() Status {
+	root := qtcore.NewQModelIndex()
+	defer root.Delete()
 	st := Status{
-		TotalItems: ft.display.RowCount(qtcore.NewQModelIndex()),
+		TotalItems: ft.display.RowCount(root),
 	}
 	items := ft.SelectedItems()
 	for _, item := range items {
@@ -1001,7 +1007,9 @@ func (ft *FileTree) Status() Status {
 
 // RowCount returns the number of top-level rows visible in the tree.
 func (ft *FileTree) RowCount() int {
-	return ft.display.RowCount(qtcore.NewQModelIndex())
+	root := qtcore.NewQModelIndex()
+	defer root.Delete()
+	return ft.display.RowCount(root)
 }
 
 // TrailingWidth returns the configured width of the empty trailing column.

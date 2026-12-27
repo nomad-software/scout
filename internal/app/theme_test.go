@@ -334,5 +334,27 @@ func TestToolbarIconEngineEdgeCases(t *testing.T) {
 		if col != "#141e28" || op < 0.49 || op > 0.51 {
 			t.Errorf("iconColour(Disabled) = (%q, %.2f), want (#141e28, ~0.50)", col, op)
 		}
+
+		// Direct iconEngine Paint and Clone coverage, plus invalid hex fallback.
+		img := qtgui.NewQImageWithSize(qtcore.QSize{Width: 24, Height: 24}, qtgui.QImageFormat_ARGB32_Premultiplied)
+		defer img.Delete()
+		img.FillColor(qtgui.QColor{})
+		p := qtgui.NewQPainterOn(img)
+		ic.Paint(p, qtcore.QRect{Width: 24, Height: 24})
+		p.End()
+		p.Delete()
+
+		eng := newIconEngine("search", []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke="currentColor"/></svg>`))
+		cloned := eng.Clone()
+		if cloned == nil {
+			t.Errorf("iconEngine.Clone() returned nil")
+		} else {
+			cloned.Delete()
+		}
+		eng.Delete()
+
+		if bad := parseHexColour("not-a-color"); bad != (qtgui.QColor{}) {
+			t.Errorf("parseHexColour(invalid) = %+v, want zero QColor", bad)
+		}
 	})
 }

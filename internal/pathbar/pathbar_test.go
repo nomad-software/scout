@@ -85,6 +85,15 @@ func TestSegmentsLocalPaths(t *testing.T) {
 				{Label: "Internal shared storage", URL: "mtp:/Pixel%208/Internal%20shared%20storage"},
 			},
 		},
+		{
+			in: "file:///tmp/TV Shows (2025)/Gary's Picks!",
+			want: []Segment{
+				{Label: "/", URL: "file:///"},
+				{Label: "tmp", URL: "file:///tmp"},
+				{Label: "TV Shows (2025)", URL: "file:///tmp/TV%20Shows%20(2025)"},
+				{Label: "Gary's Picks!", URL: "file:///tmp/TV%20Shows%20(2025)/Gary's%20Picks!"},
+			},
+		},
 	}
 
 	for _, tc := range tests {

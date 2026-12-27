@@ -9,6 +9,8 @@ import (
 
 	"github.com/nomad-software/scout/internal/bridge"
 	"github.com/nomad-software/scout/internal/config"
+	"github.com/nomad-software/scout/internal/ops"
+	"github.com/nomad-software/scout/internal/search"
 	"github.com/nomad-software/gokio/kiowidgets"
 	"github.com/nomad-software/qute"
 	"github.com/nomad-software/qute/qtcore"
@@ -842,6 +844,118 @@ func TestSearchFolderNavigationOpenContainingAndHiddenToggle(t *testing.T) {
 		wantBeta := bridge.NormalizeLocationURL(filepath.Join(root, "beta"))
 		if !waitUntil(func() bool { return !w.searchActive && w.CurrentURL() == wantBeta }, 3*time.Second) {
 			t.Errorf("activating folder in search results: active=%v url=%q, want %q", w.searchActive, w.CurrentURL(), wantBeta)
+		}
+	})
+}
+
+func TestSearchPasteSelectionPreservationAndNewFilePrompt(t *testing.T) {
+	root := makeFixtureDir(t)
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+	alphaURL := bridge.NormalizeLocationURL(filepath.Join(root, "alpha"))
+	nestedDir := filepath.Join(root, "alpha", "nested")
+	nestedURL := bridge.NormalizeLocationURL(nestedDir)
+	readmeURL := bridge.NormalizeLocationURL(filepath.Join(root, "readme.md"))
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w.Delete()
+		w.Show()
+		w.QMainWindow().ActivateWindow()
+
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 3 }, 5*time.Second) {
+			t.Fatalf("expected 3 rows initially, got %d", w.Tree().RowCount())
+		}
+
+		// Search for "deep.txt" (inside alpha/nested) and verify activeTargetDirURL + Paste() in search mode.
+		w.runAction("search")
+		w.searchInput.SetText("deep.txt")
+		if !waitUntil(func() bool { return w.searchActive && w.searchProg.Done && w.searchView.RowCount() == 1 }, 3*time.Second) {
+			t.Fatalf("search for deep.txt failed (rows=%d)", w.searchView.RowCount())
+		}
+		// With no selection in search results, activeTargetDirURL falls back to loadedURL.
+		w.searchView.Widget().ClearSelection()
+		if got := w.activeTargetDirURL(); got != bridge.NormalizeLocationURL(root) {
+			t.Errorf("activeTargetDirURL(search, no sel) = %q, want %q", got, bridge.NormalizeLocationURL(root))
+		}
+
+		// With deep.txt selected, activeTargetDirURL resolves to alpha/nested and SelectedURLs returns deep.txt.
+		w.searchView.FocusFirstItem()
+		qutetest.Wait(20)
+		if got := w.activeTargetDirURL(); got != nestedURL {
+			t.Errorf("activeTargetDirURL(search, file) = %q, want %q", got, nestedURL)
+		}
+		if urls := w.searchView.SelectedURLs(); len(urls) != 1 || !strings.HasSuffix(urls[0], "/deep.txt") {
+			t.Errorf("searchView.SelectedURLs() = %v, want [deep.txt]", urls)
+		}
+
+		// Copy readme.md and invoke w.Paste() while searchActive -> pastes into alpha/nested.
+		ops.CopyToClipboard([]string{readmeURL}, false)
+		w.Paste()
+		pastedPath := filepath.Join(nestedDir, "readme.md")
+		if !waitUntil(func() bool {
+			_, err := os.Stat(pastedPath)
+			return err == nil
+		}, 5*time.Second) {
+			t.Fatalf("Paste() in search mode did not copy readme.md into %s", nestedDir)
+		}
+
+		// Verify searchView.SetResults preserves selected and current URL across streaming updates,
+		// and ClearIconCache / ApplyViewPrefs refresh populated rows cleanly.
+		r1 := search.Result{Name: "alpha", URL: alphaURL, IsDir: true}
+		r2 := search.Result{Name: "readme.md", URL: readmeURL, IsDir: false, Size: 12}
+		w.searchView.SetResults([]search.Result{r1, r2})
+		w.searchView.FocusFirstItem()
+		// Active target dir for a selected directory search result is that directory itself.
+		if got := w.activeTargetDirURL(); got != alphaURL {
+			t.Errorf("activeTargetDirURL(search, dir) = %q, want %q", got, alphaURL)
+		}
+		// Reorder results so "alpha" moves to row 1; selection must follow "alpha".
+		w.searchView.SetResults([]search.Result{r2, r1})
+		if sel := w.searchView.SelectedResults(); len(sel) != 1 || sel[0].URL != alphaURL {
+			t.Errorf("SetResults did not preserve selection across reorder: %+v", sel)
+		}
+		w.searchView.ClearIconCache()
+		updatedPrefs := w.cfg.View
+		updatedPrefs.SizeFormat = config.SizeFormatBytes
+		w.searchView.ApplyViewPrefs(updatedPrefs)
+
+		// Close search and test promptNewFile modal flow.
+		w.closeSearch()
+		qutetest.WhenModal(t, func(m *qtwidgets.QWidget) {
+			var ed *qtwidgets.QLineEdit
+			var okBtn *qtwidgets.QPushButton
+			var visit func(o *qtcore.QObject)
+			visit = func(o *qtcore.QObject) {
+				if le := qtwidgets.QLineEditCast(o); le != nil {
+					ed = le
+				}
+				if box := qtwidgets.QDialogButtonBoxCast(o); box != nil {
+					okBtn = box.Button(qtwidgets.QDialogButtonBoxOk)
+				}
+				for _, c := range o.Children() {
+					visit(c)
+				}
+			}
+			visit(m.AsQObject())
+			if ed == nil || okBtn == nil {
+				t.Errorf("New Empty File dialog missing input or OK button")
+				return
+			}
+			ed.SetText("created_empty.txt")
+			qutetest.Click(okBtn)
+		})
+		w.promptNewFile()
+		createdPath := filepath.Join(root, "created_empty.txt")
+		if !waitUntil(func() bool {
+			_, err := os.Stat(createdPath)
+			return err == nil
+		}, 5*time.Second) {
+			t.Errorf("promptNewFile did not create %s", createdPath)
 		}
 	})
 }

@@ -110,5 +110,15 @@ func TestBuildCustomCommand(t *testing.T) {
 		if got := buildOpenWithCommand("tool %f", urls); got != "tool '/tmp/hello world.txt'" {
 			t.Errorf("buildOpenWithCommand(tool %%f) = %q", got)
 		}
+		if got := buildOpenWithCommand("tool %% %z %F", urls); got != "tool % %z '/tmp/hello world.txt' '/tmp/it'\\''s.txt'" {
+			t.Errorf("buildOpenWithCommand(tool %%%% %%z %%F) = %q", got)
+		}
+		remoteURLs := []string{"sftp://host/path/doc.txt"}
+		if got := buildOpenWithCommand("viewer %u", remoteURLs); got != "viewer 'sftp://host/path/doc.txt'" {
+			t.Errorf("buildOpenWithCommand(remote %%u) = %q", got)
+		}
+		if got := buildOpenWithCommand("viewer %f", remoteURLs); got != "viewer 'sftp://host/path/doc.txt'" {
+			t.Errorf("buildOpenWithCommand(remote %%f) = %q", got)
+		}
 	})
 }

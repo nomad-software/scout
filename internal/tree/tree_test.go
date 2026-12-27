@@ -9,13 +9,16 @@ import (
 	"time"
 
 	"github.com/nomad-software/gokio"
+	"github.com/nomad-software/gokio/kcoreaddons"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiowidgets"
 	"github.com/nomad-software/qute/qtcore"
+	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qtwidgets"
 	"github.com/nomad-software/qute/qutetest"
 	"github.com/nomad-software/scout/internal/bridge"
 	"github.com/nomad-software/scout/internal/config"
+	"github.com/nomad-software/scout/internal/ops"
 )
 
 var attachOnce sync.Once
@@ -849,6 +852,197 @@ func TestFileTreeRedirection(t *testing.T) {
 		ft.dirModel.DirLister().EmitRedirection("mtp:/Pixel%208", "mtp:/Pixel 8/")
 		if calls != 1 {
 			t.Errorf("no-op trailing slash redirection incremented calls to %d", calls)
+		}
+	})
+}
+
+func TestFileTreeAutoFitColumnsReloadAndOnDrop(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "folder"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "note.txt"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rootURL := bridge.NormalizeLocationURL(root)
+
+	qutetest.Run(t, func() {
+		attachKIO()
+		win := qtwidgets.NewQWidget(nil)
+		defer win.Delete()
+		win.Resize(760, 400)
+		lay := qtwidgets.NewQVBoxLayout(win)
+
+		// Empty saved column widths force fitModifiedColumn and fitPermissionsColumn.
+		prefs := config.Default().View
+		prefs.ColumnWidths = map[string]int{}
+		ft := New(win, prefs)
+		lay.AddWidget(ft.Widget())
+		win.Show()
+
+		modW := ft.Widget().ColumnWidth(int(kiowidgets.KDirModelModifiedTime))
+		permW := ft.Widget().ColumnWidth(int(kiowidgets.KDirModelPermissions))
+		if modW <= 40 || permW <= 40 {
+			t.Errorf("auto-fitted widths too narrow: mod=%d perm=%d", modW, permW)
+		}
+
+		// Changing DateFormat triggers fitModifiedColumn again (date-only is narrower than full timestamp).
+		shortPrefs := prefs
+		shortPrefs.DateFormat = "%Y-%m-%d"
+		ft.ApplyViewPrefs(shortPrefs)
+		shortModW := ft.Widget().ColumnWidth(int(kiowidgets.KDirModelModifiedTime))
+		if shortModW <= 40 || shortModW >= modW {
+			t.Errorf("date-only Modified width = %d, want between 40 and full timestamp width %d", shortModW, modW)
+		}
+
+		// OpenURL + Reload keeps directory rows intact.
+		ft.OpenURL(rootURL)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) && ft.RowCount() != 2 {
+			qutetest.Wait(20)
+		}
+		if ft.RowCount() != 2 {
+			t.Fatalf("RowCount = %d, want 2", ft.RowCount())
+		}
+		ft.Reload()
+		qutetest.Wait(50)
+		if ft.RowCount() != 2 {
+			t.Errorf("after Reload: RowCount = %d, want 2", ft.RowCount())
+		}
+
+		// OnDrop registers and invokes callback when a valid drop arrives on the viewport.
+		var droppedDest string
+		ft.OnDrop(func(dest string, _ *qtgui.QDropEvent) {
+			droppedDest = dest
+		})
+		md := qtcore.NewQMimeData()
+		defer md.Delete()
+		u := qtcore.NewQUrlWithUrl(bridge.NormalizeLocationURL(filepath.Join(root, "note.txt")))
+		md.SetUrls([]*qtcore.QUrl{u})
+		u.Delete()
+		dropPt := qtcore.QPointF{X: 10, Y: 360}
+		evEnter := qtgui.NewQDragEnterEventWithPointF(dropPt, qtcore.CopyAction, md, qtcore.LeftButton, qtcore.NoModifier)
+		defer evEnter.Delete()
+		qtcore.QCoreApplicationSendEvent(ft.Widget().Viewport(), evEnter)
+		evDrop := qtgui.NewQDropEventWithPointF(dropPt, qtcore.CopyAction, md, qtcore.LeftButton, qtcore.NoModifier)
+		defer evDrop.Delete()
+		qtcore.QCoreApplicationSendEvent(ft.Widget().Viewport(), evDrop)
+		if droppedDest != rootURL {
+			t.Errorf("OnDrop dest = %q, want %q", droppedDest, rootURL)
+		}
+	})
+}
+
+func TestInlineRenameInPlaceWithSubDelimPaths(t *testing.T) {
+	// Verify that NormalizeLocationURL matches Qt's QUrl::fromLocalFile for every
+	// printable ASCII character and common UTF-8 / literal percent sequences,
+	// and that renaming inside directories with RFC 3986 path sub-delims
+	// (! ' ( ) *) updates in-place via KDirLister::refreshItems without removing
+	// and re-adding the row.
+	qutetest.Run(t, func() {
+		attachKIO()
+		for b := byte(0x20); b <= 0x7E; b++ {
+			if b == '/' {
+				continue
+			}
+			localPath := fmt.Sprintf("/tmp/x%cy/file.txt", b)
+			qtFromLocal := qtcore.QUrlFromLocalFile(localPath)
+			scoutURL := bridge.NormalizeLocationURL(localPath)
+			qtFromScout := qtcore.NewQUrlWithUrl(scoutURL)
+			if !qtFromLocal.Matches(qtFromScout, qtcore.QUrlNone) {
+				t.Errorf("URL mismatch for char %q: QUrl=%q, NormalizeLocationURL=%q (%q)",
+					b, qtFromLocal.ToString(), scoutURL, qtFromScout.ToString())
+			}
+			qtFromLocal.Delete()
+			qtFromScout.Delete()
+		}
+
+		for _, tc := range []struct {
+			name    string
+			dir     string
+			oldName string
+			newName string
+		}{
+			{"parens_and_space", "dir (1)", "file (a).txt", "file (b).txt"},
+			{"apostrophe_bang_star", "gary's! *files*", "it's!.txt", "that's*.txt"},
+			{"literal_percent", "dir%281%29", "a%281%29.txt", "b%282%29.txt"},
+		} {
+			root := filepath.Join(t.TempDir(), tc.dir)
+			if err := os.MkdirAll(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, tc.oldName), []byte("hi"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			win := qtwidgets.NewQMainWindow(nil)
+			ft := New(win, config.Default().View)
+			win.SetCentralWidget(ft.Widget())
+			win.Resize(800, 400)
+			win.Show()
+			ft.OpenURL(bridge.NormalizeLocationURL(root))
+
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) && ft.RowCount() != 1 {
+				qutetest.Wait(20)
+			}
+			if ft.RowCount() != 1 {
+				win.Delete()
+				t.Fatalf("%s: RowCount = %d, want 1", tc.name, ft.RowCount())
+			}
+			qutetest.Wait(100)
+
+			var deleted, added, refreshed int
+			var refreshedURL string
+			dl := ft.dirModel.DirLister()
+			dl.OnItemsDeleted(func(items []*kiocore.KFileItem) {
+				deleted += len(items)
+			})
+			dl.OnItemsAdded(func(_ string, items []*kiocore.KFileItem) {
+				added += len(items)
+			})
+			dl.OnRefreshItems(func(items []kcoreaddons.Pair[*kiocore.KFileItem, *kiocore.KFileItem]) {
+				refreshed += len(items)
+				if len(items) > 0 {
+					refreshedURL = items[len(items)-1].Second.Url()
+				}
+			})
+
+			rootIdx := qtcore.NewQModelIndex()
+			idx := ft.display.Index(0, 0, rootIdx)
+			oldURL := ft.ItemForIndex(idx).Url()
+			idx.Delete()
+			rootIdx.Delete()
+
+			done := false
+			var renameErr string
+			ops.Rename(oldURL, tc.newName, win.Ptr(), func(_ string, errMsg string) {
+				renameErr = errMsg
+				done = true
+			})
+
+			waitEnd := time.Now().Add(5 * time.Second)
+			for time.Now().Before(waitEnd) && (!done || refreshed == 0) {
+				qutetest.Wait(20)
+			}
+			// Wait past KDirWatch's ~500ms coalescing window to ensure updateDirectory
+			// does not delete/re-add the renamed item either.
+			qutetest.Wait(700)
+
+			if renameErr != "" {
+				t.Errorf("%s: ops.Rename error = %q", tc.name, renameErr)
+			}
+			if deleted != 0 || added != 0 || refreshed == 0 {
+				t.Errorf("%s: deleted=%d added=%d refreshed=%d, want 0/0/>=1", tc.name, deleted, added, refreshed)
+			}
+			wantQUrl := qtcore.QUrlFromLocalFile(filepath.Join(root, tc.newName))
+			gotQUrl := qtcore.NewQUrlWithUrl(refreshedURL)
+			if !wantQUrl.Matches(gotQUrl, qtcore.QUrlNone) {
+				t.Errorf("%s: refreshed URL %q != QUrlFromLocalFile %q", tc.name, refreshedURL, wantQUrl.ToString())
+			}
+			wantQUrl.Delete()
+			gotQUrl.Delete()
+			win.Delete()
 		}
 	})
 }

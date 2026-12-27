@@ -356,6 +356,48 @@ func TestCustomActionMatchesAndRun(t *testing.T) {
 		if strings.TrimSpace(string(got)) != want {
 			t.Errorf("marker content = %q, want %q", string(got), want)
 		}
+
+		// Empty selection (directory background) runs with dirURL as both cwd and %f.
+		bgMarker := filepath.Join(root, "bg.txt")
+		bgAct := config.CustomAction{
+			Name:    "WriteBg",
+			Command: `printf '%s|%s' "$PWD" %f > ` + shellQuote(bgMarker),
+			Target:  config.CustomActionFolders,
+		}
+		RunCustomAction(bgAct, nil, bridge.NormalizeLocationURL(subDir), func(errMsg string) {
+			t.Errorf("unexpected RunCustomAction(bg) error: %s", errMsg)
+		})
+		if !waitUntil(func() bool {
+			data, err := os.ReadFile(bgMarker)
+			return err == nil && len(data) > 0
+		}, 5*time.Second) {
+			t.Fatalf("RunCustomAction(bg) did not produce marker file")
+		}
+		bgGot, _ := os.ReadFile(bgMarker)
+		if strings.TrimSpace(string(bgGot)) != subDir+"|"+subDir {
+			t.Errorf("bg marker content = %q, want %q", string(bgGot), subDir+"|"+subDir)
+		}
+
+		// Single folder selection runs with that folder as cwd.
+		dirMarker := filepath.Join(root, "dir.txt")
+		dirRunAct := config.CustomAction{
+			Name:    "WriteDir",
+			Command: `printf '%s|%s' "$PWD" %d > ` + shellQuote(dirMarker),
+			Target:  config.CustomActionFolders,
+		}
+		RunCustomAction(dirRunAct, []*kiocore.KFileItem{dirItem}, bridge.NormalizeLocationURL(root), func(errMsg string) {
+			t.Errorf("unexpected RunCustomAction(dir) error: %s", errMsg)
+		})
+		if !waitUntil(func() bool {
+			data, err := os.ReadFile(dirMarker)
+			return err == nil && len(data) > 0
+		}, 5*time.Second) {
+			t.Fatalf("RunCustomAction(dir) did not produce marker file")
+		}
+		dirGot, _ := os.ReadFile(dirMarker)
+		if strings.TrimSpace(string(dirGot)) != subDir+"|"+subDir {
+			t.Errorf("dir marker content = %q, want %q", string(dirGot), subDir+"|"+subDir)
+		}
 	})
 }
 

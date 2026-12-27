@@ -202,6 +202,15 @@ func TestFileNameValidationAndJoinChildURL(t *testing.T) {
 	if got := JoinChildURL("file:///tmp/my%20dir/", "sub file.txt"); got != "file:///tmp/my%20dir/sub%20file.txt" {
 		t.Errorf("JoinChildURL encoded parent = %q", got)
 	}
+	if got := JoinChildURL("file:///tmp/dir (1)/gary's! *files*/", "file (2).txt"); got != "file:///tmp/dir%20(1)/gary's!%20*files*/file%20(2).txt" {
+		t.Errorf("JoinChildURL sub-delims = %q", got)
+	}
+	if got := JoinChildURL("file:///tmp/dir%25281%2529/", "a%28b.txt"); got != "file:///tmp/dir%25281%2529/a%2528b.txt" {
+		t.Errorf("JoinChildURL literal percent = %q", got)
+	}
+	if got := parentURLOf("file:///tmp/dir (1)/gary's! *files*/file (a).txt"); got != "file:///tmp/dir%20(1)/gary's!%20*files*" {
+		t.Errorf("parentURLOf sub-delims = %q", got)
+	}
 }
 
 func TestPlanBatchRenameFallbackParentAndNormalizedURLs(t *testing.T) {
@@ -366,5 +375,72 @@ func TestBatchRenameNestedChainCycleErroredTargetAndLongName(t *testing.T) {
 	}
 	if got := JoinChildURL("file:///tmp/dir?q=1#frag", "a.txt"); got != "file:///tmp/dir/a.txt" {
 		t.Errorf("JoinChildURL with query/frag = %q, want file:///tmp/dir/a.txt", got)
+	}
+
+	// 6. Cascading collision on remote (non-local) URLs:
+	//    When a.txt and d.txt rename to unchanged b.txt, both fail with Duplicate name.
+	remoteCascade := PlanBatchRename([]BatchRenameItem{
+		{URL: "sftp://host/dir/a.txt", ParentURL: "sftp://host/dir", Name: "a.txt"},
+		{URL: "sftp://host/dir/b.txt", ParentURL: "sftp://host/dir", Name: "b.txt"},
+		{URL: "sftp://host/dir/d.txt", ParentURL: "sftp://host/dir", Name: "d.txt"},
+	}, BatchRenameOptions{
+		Search:        `^(a|b|d)\.txt$`,
+		Replace:       `b.txt`,
+		UseRegex:      true,
+		CaseSensitive: true,
+		ReplaceAll:    true,
+	})
+	if remoteCascade.ErrorCount != 2 || remoteCascade.Entries[0].Error != "Duplicate name" || remoteCascade.Entries[2].Error != "Duplicate name" {
+		t.Errorf("remote duplicate ErrorCount = %d, want 2 (%+v)", remoteCascade.ErrorCount, remoteCascade.Entries)
+	}
+	// Specifically: a -> b, b -> c, d -> c (only b and d duplicate c; a targets b).
+	remoteChain := PlanBatchRename([]BatchRenameItem{
+		{URL: "sftp://host/dir/1", ParentURL: "sftp://host/dir", Name: "1"},
+		{URL: "sftp://host/dir/11", ParentURL: "sftp://host/dir", Name: "11"},
+		{URL: "sftp://host/dir/2", ParentURL: "sftp://host/dir", Name: "2"},
+	}, BatchRenameOptions{
+		Search:        `^(1|2)`,
+		Replace:       `11`,
+		UseRegex:      true,
+		CaseSensitive: true,
+		ReplaceAll:    false,
+	})
+	// 1 -> 11, 11 -> 111, 2 -> 11 (1 and 2 duplicate 11; 11 succeeds -> 2 errors).
+	if remoteChain.ErrorCount != 2 || remoteChain.Entries[0].Error != "Duplicate name" || remoteChain.Entries[2].Error != "Duplicate name" {
+		t.Errorf("remoteChain = %+v", remoteChain.Entries)
+	}
+	// Now make 11 and 22 duplicate "111", while 1 targets "11":
+	// 11 -> 111 (Duplicate), 21 -> 111 (Duplicate), 1 -> 11 (must fail with Already exists!).
+	remoteStay := PlanBatchRename([]BatchRenameItem{
+		{URL: "sftp://host/dir/a", ParentURL: "sftp://host/dir", Name: "a"},
+		{URL: "sftp://host/dir/aa", ParentURL: "sftp://host/dir", Name: "aa"},
+		{URL: "sftp://host/dir/ba", ParentURL: "sftp://host/dir", Name: "ba"},
+	}, BatchRenameOptions{
+		Search:        `^[ab]`,
+		Replace:       `aa`,
+		UseRegex:      true,
+		CaseSensitive: true,
+		ReplaceAll:    false,
+	})
+	// a -> aa, aa -> aaa (Duplicate), ba -> aaa (Duplicate) => aa stays at aa => a -> aa must error!
+	if remoteStay.ErrorCount != 3 ||
+		remoteStay.Entries[0].Error != "Already exists" ||
+		remoteStay.Entries[1].Error != "Duplicate name" ||
+		remoteStay.Entries[2].Error != "Duplicate name" {
+		t.Errorf("remoteStay cascading collision = %+v, want [Already exists, Duplicate name, Duplicate name]", remoteStay.Entries)
+	}
+
+	// 7. No-match regex replace-first and case-sensitive literal replace-first.
+	noMatch := PlanBatchRename([]BatchRenameItem{
+		{URL: "file:///d/alpha.txt", ParentURL: "file:///d", Name: "alpha.txt"},
+	}, BatchRenameOptions{Search: "zzz", Replace: "yyy", UseRegex: true, CaseSensitive: true, ReplaceAll: false})
+	if noMatch.ChangedCount != 0 || noMatch.Entries[0].NewName != "alpha.txt" {
+		t.Errorf("regex replace-first no match = %+v", noMatch.Entries[0])
+	}
+	csLit := PlanBatchRename([]BatchRenameItem{
+		{URL: "file:///d/a_a_a.txt", ParentURL: "file:///d", Name: "a_a_a.txt"},
+	}, BatchRenameOptions{Search: "a", Replace: "b", UseRegex: false, CaseSensitive: true, ReplaceAll: false})
+	if csLit.Entries[0].NewName != "b_a_a.txt" {
+		t.Errorf("case-sensitive literal replace-first = %q, want b_a_a.txt", csLit.Entries[0].NewName)
 	}
 }

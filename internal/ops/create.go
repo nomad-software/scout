@@ -55,7 +55,7 @@ func JoinChildURL(dirURL, name string) string {
 	u.RawPath = ""
 	u.RawQuery = ""
 	u.Fragment = ""
-	return u.String()
+	return bridge.FormatURL(u)
 }
 
 // IsValidFileName reports whether name is a valid single-segment file or folder name.
