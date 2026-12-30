@@ -64,6 +64,7 @@ var toolbarActionSpecs = []toolbarActionSpec{
 	{id: "up", label: "Up", icon: icons.Up},
 	{id: "new", label: "New", icon: icons.New},
 	{id: "split", label: "Split", icon: icons.Split},
+	{id: "views", label: "Views", icon: icons.Views},
 	{id: "search", label: "Search", icon: icons.Search},
 	{id: "settings", label: "Settings", icon: icons.Settings},
 	{id: "quit", label: "Close", icon: icons.Quit},
@@ -93,6 +94,7 @@ var shortcutSpecs = []shortcutSpec{
 	{id: "properties", label: "Properties"},
 	{id: "search", label: "Search"},
 	{id: "split", label: "Split View"},
+	{id: "views", label: "Save View"},
 	{id: "switch_pane", label: "Switch Pane"},
 	{id: "toggle_hidden", label: "Show Hidden Files"},
 	{id: "toggle_toolbar", label: "Show Toolbar"},
@@ -108,7 +110,7 @@ func keySequence(text string) *qtgui.QKeySequence {
 var toolbarLayout = []string{
 	"back", "forward", "up", "",
 	"new", "",
-	"split", "",
+	"split", "views", "",
 	"search", "",
 	"settings", "",
 	"quit",
@@ -169,6 +171,17 @@ func (w *MainWindow) makeToolbar(parent qtwidgets.QWidgetLike) *qtwidgets.QToolB
 	newBtn := qtwidgets.QToolButtonCast(tb.WidgetForAction(w.acts["new"]))
 	newBtn.SetMenu(newMenu)
 	newBtn.SetPopupMode(qtwidgets.QToolButtonMenuButtonPopup)
+
+	// Give the Views button a split popup menu to select saved views while
+	// clicking the button itself saves the current view.
+	w.viewsMenu = qtwidgets.NewQMenu(tb)
+	w.viewsMenu.SetObjectName("viewsMenu")
+	w.viewsMenu.OnAboutToShow(w.rebuildViewsMenu)
+	w.rebuildViewsMenu()
+
+	viewsBtn := qtwidgets.QToolButtonCast(tb.WidgetForAction(w.acts["views"]))
+	viewsBtn.SetMenu(w.viewsMenu)
+	viewsBtn.SetPopupMode(qtwidgets.QToolButtonMenuButtonPopup)
 
 	return tb
 }

@@ -199,7 +199,7 @@ func TestToolbarAndPathBarLayout(t *testing.T) {
 		if w.toolbar.ToolButtonStyle() != qtcore.ToolButtonTextUnderIcon {
 			t.Errorf("toolbar style = %v, want ToolButtonTextUnderIcon", w.toolbar.ToolButtonStyle())
 		}
-		for _, id := range []string{"back", "forward", "up", "new", "split", "search", "settings", "quit"} {
+		for _, id := range []string{"back", "forward", "up", "new", "split", "views", "search", "settings", "quit"} {
 			if w.acts[id] == nil {
 				t.Errorf("missing toolbar action %q", id)
 			}

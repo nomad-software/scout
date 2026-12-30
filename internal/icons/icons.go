@@ -16,6 +16,7 @@ const (
 	Up       = "up"
 	New      = "new"
 	Split    = "split"
+	Views    = "views"
 	Search   = "search"
 	Settings = "settings"
 	Quit     = "quit"
@@ -23,7 +24,7 @@ const (
 )
 
 // Names lists every embedded icon.
-var Names = []string{Back, Forward, Up, New, Split, Search, Settings, Quit, Edit}
+var Names = []string{Back, Forward, Up, New, Split, Views, Search, Settings, Quit, Edit}
 
 //go:embed svg/*.svg
 var files embed.FS

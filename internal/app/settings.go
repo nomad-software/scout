@@ -1,14 +1,16 @@
 package app
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/nomad-software/scout/internal/config"
-	"github.com/nomad-software/scout/internal/desktop"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtwidgets"
+	"github.com/nomad-software/scout/internal/config"
+	"github.com/nomad-software/scout/internal/desktop"
+	"github.com/nomad-software/scout/internal/pathbar"
 )
 
 type choice struct {
@@ -65,11 +67,26 @@ type settingsDialog struct {
 	actionsTable     *qtwidgets.QTableWidget
 	customActions    []config.CustomAction
 	refreshActions   func(selectRow int)
+	viewsTable       *qtwidgets.QTableWidget
+	savedViews       []config.SavedView
+	refreshViews     func(selectRow int)
 	theme            *qtwidgets.QComboBox
 	showToolbar      *qtwidgets.QCheckBox
 	shortcutEdits    map[string]*qtwidgets.QKeySequenceEdit
 	restoreShortcuts *qtwidgets.QPushButton
 	apply            func() bool
+}
+
+func formatViewLocations(v config.SavedView) string {
+	left := pathbar.EditableText(v.LeftURL)
+	if !v.Split {
+		return left
+	}
+	right := pathbar.EditableText(v.RightURL)
+	if right == "" {
+		right = left
+	}
+	return left + "  |  " + right
 }
 
 func customActionTargetLabel(target string) string {
@@ -508,6 +525,145 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 
 	s.tabs.AddTab(actionsPage, "Actions")
 
+	// ---- Views tab (saved window layouts)
+	viewsPage := qtwidgets.NewQWidget(nil)
+	vl := qtwidgets.NewQVBoxLayout(viewsPage)
+
+	s.savedViews = slices.Clone(cfg.SavedViews)
+	viewsTable := qtwidgets.NewQTableWidgetWithRows(0, 4, nil)
+	viewsTable.SetObjectName("settingsViewsTable")
+	viewsTable.SetHorizontalHeaderLabels([]string{"Name", "Layout", "Size", "Locations"})
+	viewsTable.VerticalHeader().SetVisible(false)
+	viewsTable.SetSelectionBehavior(qtwidgets.QAbstractItemViewSelectRows)
+	viewsTable.SetSelectionMode(qtwidgets.QAbstractItemViewSingleSelection)
+	viewsTable.SetEditTriggers(qtwidgets.QAbstractItemViewNoEditTriggers)
+	viewsTable.SetTextElideMode(qtcore.ElideMiddle)
+	viewsHdr := viewsTable.HorizontalHeader()
+	viewsHdr.SetSectionResizeMode(0, qtwidgets.QHeaderViewResizeToContents)
+	viewsHdr.SetSectionResizeMode(1, qtwidgets.QHeaderViewResizeToContents)
+	viewsHdr.SetSectionResizeMode(2, qtwidgets.QHeaderViewResizeToContents)
+	viewsHdr.SetSectionResizeMode(3, qtwidgets.QHeaderViewStretch)
+	s.viewsTable = viewsTable
+	vl.AddWidgetFull(viewsTable, 1, 0)
+
+	viewsHelp := qtwidgets.NewQLabelWithText(
+		"Saved views capture the current window size, split mode, and open folder(s).",
+		nil,
+	)
+	viewsHelp.SetObjectName("settingsViewsHelp")
+	viewsHelp.SetWordWrap(true)
+	viewsHelp.SetEnabled(false)
+	vl.AddWidget(viewsHelp)
+
+	viewBtnRow := qtwidgets.NewQHBoxLayout(nil)
+	saveViewBtn := qtwidgets.NewQPushButtonWithText("Save Current…", nil)
+	saveViewBtn.SetObjectName("settingsViewSave")
+	deleteViewBtn := qtwidgets.NewQPushButtonWithText("Delete", nil)
+	deleteViewBtn.SetObjectName("settingsViewDelete")
+	upViewBtn := qtwidgets.NewQPushButtonWithText("Move Up", nil)
+	upViewBtn.SetObjectName("settingsViewUp")
+	downViewBtn := qtwidgets.NewQPushButtonWithText("Move Down", nil)
+	downViewBtn.SetObjectName("settingsViewDown")
+	viewBtnRow.AddWidget(saveViewBtn)
+	viewBtnRow.AddWidget(deleteViewBtn)
+	viewBtnRow.AddStretch()
+	viewBtnRow.AddWidget(upViewBtn)
+	viewBtnRow.AddWidget(downViewBtn)
+	vl.AddLayout(viewBtnRow)
+
+	selectedViewRow := func() int {
+		if sel := viewsTable.SelectionModel(); sel != nil {
+			rows := sel.SelectedRows()
+			if len(rows) > 0 {
+				r := rows[0].Row()
+				if r >= 0 && r < len(s.savedViews) {
+					return r
+				}
+			}
+			return -1
+		}
+		r := viewsTable.CurrentRow()
+		if r >= 0 && r < len(s.savedViews) {
+			return r
+		}
+		return -1
+	}
+
+	updateViewButtons := func() {
+		row := selectedViewRow()
+		valid := row >= 0 && row < len(s.savedViews)
+		deleteViewBtn.SetEnabled(valid)
+		upViewBtn.SetEnabled(valid && row > 0)
+		downViewBtn.SetEnabled(valid && row < len(s.savedViews)-1)
+	}
+
+	s.refreshViews = func(selectRow int) {
+		viewsTable.SetRowCount(0)
+		for _, v := range s.savedViews {
+			r := viewsTable.RowCount()
+			viewsTable.InsertRow(r)
+			layoutLabel := "Single"
+			if v.Split {
+				layoutLabel = "Split"
+			}
+			viewsTable.SetItem(r, 0, qtwidgets.NewQTableWidgetItemWithText(v.Name))
+			viewsTable.SetItem(r, 1, qtwidgets.NewQTableWidgetItemWithText(layoutLabel))
+			viewsTable.SetItem(r, 2, qtwidgets.NewQTableWidgetItemWithText(fmt.Sprintf("%d×%d", v.Width, v.Height)))
+			locs := formatViewLocations(v)
+			locItem := qtwidgets.NewQTableWidgetItemWithText(locs)
+			locItem.SetToolTip(locs)
+			viewsTable.SetItem(r, 3, locItem)
+		}
+		if selectRow >= 0 && selectRow < len(s.savedViews) {
+			viewsTable.SetCurrentCell(selectRow, 0)
+			viewsTable.SelectRow(selectRow)
+		} else {
+			viewsTable.ClearSelection()
+			viewsTable.SetCurrentCell(-1, -1)
+		}
+		updateViewButtons()
+	}
+	s.refreshViews(-1)
+
+	viewsTable.OnItemSelectionChanged(updateViewButtons)
+	saveViewBtn.OnClicked(func(bool) {
+		if name, ok := promptViewName(dlg); ok && name != "" {
+			var idx int
+			s.savedViews, idx = upsertSavedView(s.savedViews, w.captureCurrentView(name))
+			s.refreshViews(idx)
+		}
+	})
+	deleteViewBtn.OnClicked(func(bool) {
+		row := selectedViewRow()
+		if row < 0 || row >= len(s.savedViews) {
+			return
+		}
+		s.savedViews = slices.Delete(s.savedViews, row, row+1)
+		next := row
+		if next >= len(s.savedViews) {
+			next = len(s.savedViews) - 1
+		}
+		s.refreshViews(next)
+	})
+	upViewBtn.OnClicked(func(bool) {
+		row := selectedViewRow()
+		if row <= 0 || row >= len(s.savedViews) {
+			return
+		}
+		s.savedViews[row-1], s.savedViews[row] = s.savedViews[row], s.savedViews[row-1]
+		s.refreshViews(row - 1)
+	})
+	downViewBtn.OnClicked(func(bool) {
+		row := selectedViewRow()
+		if row < 0 || row >= len(s.savedViews)-1 {
+			return
+		}
+		s.savedViews[row+1], s.savedViews[row] = s.savedViews[row], s.savedViews[row+1]
+		s.refreshViews(row + 1)
+	})
+
+	s.tabs.AddTab(viewsPage, "Views")
+
 	// ---- User interface tab
 	uiPage := qtwidgets.NewQWidget(nil)
 	ul := qtwidgets.NewQVBoxLayout(uiPage)
@@ -598,6 +754,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		}
 		nextCfg.View.Columns = cols
 		nextCfg.View.ColumnAlignments = aligns
+		nextCfg.SavedViews = slices.Clone(s.savedViews)
 		nextCfg.CustomActions = slices.Clone(s.customActions)
 		nextCfg.Keybindings = bindings
 
@@ -623,6 +780,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		}
 
 		w.applyShortcuts()
+		w.rebuildViewsMenu()
 		w.forEachPane(func(p *filePane) {
 			p.fileTree.ApplyViewPrefs(w.cfg.View)
 			if p.searchView != nil {

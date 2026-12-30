@@ -33,6 +33,7 @@ type Options struct {
 type MainWindow struct {
 	win          *qtwidgets.QMainWindow
 	toolbar      *qtwidgets.QToolBar
+	viewsMenu    *qtwidgets.QMenu
 	acts         map[string]*qtgui.QAction
 	shortcuts    map[string]*qtgui.QShortcut
 	splitter     *qtwidgets.QSplitter
@@ -494,6 +495,8 @@ func (w *MainWindow) runAction(id string) {
 		w.promptNewFolder()
 	case "split":
 		w.ToggleSplit()
+	case "views":
+		w.promptSaveView()
 	case "search":
 		w.activePane.toggleSearch()
 	case "settings":

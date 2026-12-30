@@ -331,3 +331,36 @@ func TestSaveToDoesNotMutateCallerAndNormalizationEdgeCases(t *testing.T) {
 		t.Fatalf("Clashes = %+v, want 2 clashes", clashes)
 	}
 }
+
+func TestSavedViewsRoundTripAndNormalization(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "scout", "settings.json")
+	cfg := Default()
+	cfg.SavedViews = []SavedView{
+		{Name: "  Work  ", Width: 1400, Height: 820, Split: true, LeftURL: "file:///home/u/a", RightURL: "file:///home/u/b"},
+		{Name: "Single", Width: 50, Height: 10, Split: false, LeftURL: "file:///tmp", RightURL: "file:///ignored"},
+		{Name: "SplitNoRight", Width: 1200, Height: 700, Split: true, LeftURL: "file:///var"},
+		{Name: "   ", Width: 1000, Height: 700, LeftURL: "file:///drop-me"},
+		{Name: "NoURL", Width: 1000, Height: 700, LeftURL: "   "},
+	}
+
+	if err := SaveTo(path, cfg); err != nil {
+		t.Fatalf("SaveTo: %v", err)
+	}
+	// Caller slice must not be mutated by SaveTo.
+	if len(cfg.SavedViews) != 5 || cfg.SavedViews[0].Name != "  Work  " {
+		t.Errorf("SaveTo mutated caller SavedViews: %+v", cfg.SavedViews)
+	}
+
+	got, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	want := []SavedView{
+		{Name: "Work", Width: 1400, Height: 820, Split: true, LeftURL: "file:///home/u/a", RightURL: "file:///home/u/b"},
+		{Name: "Single", Width: DefaultWindowWidth, Height: DefaultWindowHeight, Split: false, LeftURL: "file:///tmp", RightURL: ""},
+		{Name: "SplitNoRight", Width: 1200, Height: 700, Split: true, LeftURL: "file:///var", RightURL: "file:///var"},
+	}
+	if !reflect.DeepEqual(got.SavedViews, want) {
+		t.Errorf("loaded SavedViews = %+v, want %+v", got.SavedViews, want)
+	}
+}

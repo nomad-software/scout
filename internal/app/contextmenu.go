@@ -90,6 +90,7 @@ func (w *MainWindow) buildContextMenu(p *filePane, items []*kiocore.KFileItem) *
 
 	if len(items) == 0 {
 		w.populateEmptyContextMenu(p, menu)
+		ensureSubmenuSpacing(menu)
 		return menu
 	}
 
@@ -124,6 +125,7 @@ func (w *MainWindow) populateEmptyContextMenu(p *filePane, menu *qtwidgets.QMenu
 	undoAct.OnTriggered(func(bool) { w.Undo() })
 
 	w.appendCustomActions(menu, nil, p.loadedURL)
+	w.appendViewsSubmenu(menu)
 
 	menu.AddSeparator()
 
@@ -180,6 +182,7 @@ func (w *MainWindow) populateSelectionContextMenu(p *filePane, menu *qtwidgets.Q
 	trashAct.OnTriggered(func(bool) { w.trashURLs(urls) })
 
 	w.appendCustomActions(menu, items, pasteTarget)
+	w.appendViewsSubmenu(menu)
 
 	menu.AddSeparator()
 
@@ -300,6 +303,28 @@ func (w *MainWindow) appendCustomActions(menu *qtwidgets.QMenu, items []*kiocore
 		menuAct.OnTriggered(func(bool) {
 			ops.RunCustomAction(a, items, dirURL, w.showError)
 		})
+	}
+}
+
+func (w *MainWindow) appendViewsSubmenu(menu *qtwidgets.QMenu) {
+	menu.AddSeparator()
+	sub := menu.AddMenuTitle("Views")
+	sub.SetObjectName("viewsContextSubmenu")
+
+	saveAct := sub.AddActionText("Save View…")
+	saveAct.OnTriggered(func(bool) { w.promptSaveView() })
+
+	sub.AddSeparator()
+	if len(w.cfg.SavedViews) == 0 {
+		empty := sub.AddActionText("No saved views")
+		empty.SetEnabled(false)
+		return
+	}
+	for _, view := range w.cfg.SavedViews {
+		v := view
+		label := strings.ReplaceAll(v.Name, "&", "&&")
+		act := sub.AddActionText(label)
+		act.OnTriggered(func(bool) { w.ApplyView(v) })
 	}
 }
 

@@ -67,6 +67,17 @@ type CustomAction struct {
 	Target  string `json:"target,omitempty"`
 }
 
+// SavedView stores a named window layout snapshot: window dimensions,
+// single vs split mode, and the open directory URL for each pane.
+type SavedView struct {
+	Name     string `json:"name"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+	Split    bool   `json:"split"`
+	LeftURL  string `json:"left_url"`
+	RightURL string `json:"right_url,omitempty"`
+}
+
 // DefaultKeybindings maps every action that can have a keyboard shortcut to its
 // default shortcut in Qt's portable text format ("" leaves an action unbound).
 var DefaultKeybindings = map[string]string{
@@ -86,6 +97,7 @@ var DefaultKeybindings = map[string]string{
 	"properties":     "Alt+Return",
 	"search":         "Ctrl+F",
 	"split":          "Ctrl+S",
+	"views":          "",
 	"switch_pane":    "F6",
 	"toggle_hidden":  "Ctrl+H",
 	"toggle_toolbar": "Ctrl+T",
@@ -99,6 +111,7 @@ type Settings struct {
 	View          ViewSettings      `json:"view"`
 	UI            UISettings        `json:"ui"`
 	Search        SearchSettings    `json:"search"`
+	SavedViews    []SavedView       `json:"saved_views"`
 	CustomActions []CustomAction    `json:"custom_actions"`
 	Keybindings   map[string]string `json:"keybindings"`
 }
@@ -191,6 +204,7 @@ func Default() Settings {
 		Search: SearchSettings{
 			MaxDepth: DefaultSearchDepth,
 		},
+		SavedViews: []SavedView{},
 		CustomActions: []CustomAction{
 			{
 				Name:    "Compress to ZIP",
@@ -234,6 +248,7 @@ func SaveTo(path string, cfg Settings) error {
 	cfg.View.Columns = slices.Clone(cfg.View.Columns)
 	cfg.View.ColumnWidths = maps.Clone(cfg.View.ColumnWidths)
 	cfg.View.ColumnAlignments = maps.Clone(cfg.View.ColumnAlignments)
+	cfg.SavedViews = slices.Clone(cfg.SavedViews)
 	cfg.CustomActions = slices.Clone(cfg.CustomActions)
 	cfg.Keybindings = maps.Clone(cfg.Keybindings)
 	cfg.normalize()
@@ -361,6 +376,33 @@ func (s *Settings) normalize() {
 	}
 	if s.Search.MaxDepth > MaxSearchDepth {
 		s.Search.MaxDepth = MaxSearchDepth
+	}
+	if s.SavedViews == nil {
+		s.SavedViews = []SavedView{}
+	}
+	if len(s.SavedViews) > 0 {
+		cleaned := make([]SavedView, 0, len(s.SavedViews))
+		for _, v := range s.SavedViews {
+			v.Name = strings.TrimSpace(v.Name)
+			v.LeftURL = strings.TrimSpace(v.LeftURL)
+			v.RightURL = strings.TrimSpace(v.RightURL)
+			if v.Name == "" || v.LeftURL == "" {
+				continue
+			}
+			if v.Width < MinWindowWidth {
+				v.Width = def.Window.Width
+			}
+			if v.Height < MinWindowHeight {
+				v.Height = def.Window.Height
+			}
+			if !v.Split {
+				v.RightURL = ""
+			} else if v.RightURL == "" {
+				v.RightURL = v.LeftURL
+			}
+			cleaned = append(cleaned, v)
+		}
+		s.SavedViews = cleaned
 	}
 	if s.CustomActions == nil {
 		s.CustomActions = []CustomAction{}
