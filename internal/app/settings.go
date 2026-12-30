@@ -623,20 +623,22 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		}
 
 		w.applyShortcuts()
-		w.fileTree.ApplyViewPrefs(w.cfg.View)
-		if w.searchView != nil {
-			w.searchView.ApplyViewPrefs(w.cfg.View)
-		}
-		if w.searchActive {
-			if depthChanged || hiddenChanged {
-				w.startRecursiveSearch()
-			} else {
-				w.updateSearchStatus()
+		w.forEachPane(func(p *filePane) {
+			p.fileTree.ApplyViewPrefs(w.cfg.View)
+			if p.searchView != nil {
+				p.searchView.ApplyViewPrefs(w.cfg.View)
 			}
-		} else {
-			w.updateStatus(w.fileTree.Status())
-		}
-		w.updateFreeSpaceLabel()
+			if p.searchActive {
+				if depthChanged || hiddenChanged {
+					p.startRecursiveSearch()
+				} else if p == w.activePane {
+					w.updateSearchStatus(p)
+				}
+			} else if p == w.activePane {
+				w.updateStatus(p, p.fileTree.Status())
+			}
+		})
+		w.updateFreeSpaceLabel(w.activePane)
 
 		// Re-capture any column width adjustments triggered by ApplyViewPrefs.
 		_ = w.SaveSettings()

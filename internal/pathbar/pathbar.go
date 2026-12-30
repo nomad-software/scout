@@ -102,24 +102,27 @@ type PathBar struct {
 	editBtn *qtwidgets.QToolButton
 	innerH  int
 
-	currentURL string
-	editing    bool
-	onNavigate func(rawURL string)
-	onCancel   func()
+	currentURL      string
+	editing         bool
+	activeHighlight bool
+	onNavigate      func(rawURL string)
+	onCancel        func()
+	onInteract      func()
 }
 
 // extraBarHeight adds a slight vertical bump above the native QLineEdit height
 // so breadcrumb segments and the Edit button have comfortable top/bottom room.
 const extraBarHeight = 4
 
-// paletteFilter tracks application palette, style, and resize changes so
-// PathBar keeps its breadcrumb background, spacing, and right-edge scroll
-// aligned with the active theme and available width.
+// paletteFilter tracks application palette, style, resize, and interaction events
+// so PathBar keeps its breadcrumb background, spacing, right-edge scroll, and
+// active-pane state aligned with the UI.
 type paletteFilter struct {
 	qtcore.QObjectBase
 	onPaletteChange func()
 	onStyleChange   func()
 	onResize        func()
+	onInteract      func()
 }
 
 func (f *paletteFilter) EventFilter(_ *qtcore.QObject, ev *qtcore.QEvent) bool {
@@ -135,6 +138,10 @@ func (f *paletteFilter) EventFilter(_ *qtcore.QObject, ev *qtcore.QEvent) bool {
 	case qtcore.QEventResize:
 		if f.onResize != nil {
 			f.onResize()
+		}
+	case qtcore.QEventMouseButtonPress, qtcore.QEventFocusIn:
+		if f.onInteract != nil {
+			f.onInteract()
 		}
 	}
 	return false
@@ -223,6 +230,7 @@ func New(parent qtwidgets.QWidgetLike, editIcon *qtgui.QIcon) *PathBar {
 				pb.rebuildCrumbs()
 			}
 		},
+		onInteract: pb.notifyInteract,
 	}
 	qtcore.NewQObjectWith(pf, edit)
 	edit.InstallEventFilter(pf)
@@ -233,7 +241,40 @@ func New(parent qtwidgets.QWidgetLike, editIcon *qtgui.QIcon) *PathBar {
 	qtcore.NewQObjectWith(scrollResize, scroll)
 	scroll.InstallEventFilter(scrollResize)
 
+	vpInteract := &paletteFilter{
+		onInteract: pb.notifyInteract,
+	}
+	qtcore.NewQObjectWith(vpInteract, scroll)
+	scroll.Viewport().InstallEventFilter(vpInteract)
+
+	edit.OverridePaintEvent(func(super func(*qtgui.QPaintEvent), ev *qtgui.QPaintEvent) {
+		super(ev)
+		if !pb.activeHighlight {
+			return
+		}
+		qtgui.PaintOn(edit, func(p *qtgui.QPainter) {
+			pal := qtgui.QGuiApplicationPalette()
+			c := pal.Color(qtgui.QPaletteHighlight)
+			pal.Delete()
+			p.SetRenderHint(qtgui.QPainterAntialiasing)
+			pen := qtgui.NewQPenWithColor(c)
+			pen.SetWidthF(2.0)
+			p.SetPen(pen)
+			pen.Delete()
+			p.SetBrushStyle(qtcore.NoBrush)
+			r := edit.Rect()
+			rect := qtcore.QRectF{
+				X:      float64(r.X) + 1.0,
+				Y:      float64(r.Y) + 1.0,
+				Width:  float64(r.Width) - 2.0,
+				Height: float64(r.Height) - 2.0,
+			}
+			p.DrawRoundedRectF(rect, 3.0, 3.0)
+		})
+	})
+
 	editBtn.OnClicked(func(checked bool) {
+		pb.notifyInteract()
 		pb.SetEditing(checked)
 		if !checked && pb.onCancel != nil {
 			pb.onCancel()
@@ -311,6 +352,35 @@ func (pb *PathBar) OnCancel(f func()) {
 	pb.onCancel = f
 }
 
+// OnInteract registers a callback invoked when the user clicks or focuses any
+// part of the path bar (breadcrumb segments, edit button, or text field).
+func (pb *PathBar) OnInteract(f func()) {
+	pb.onInteract = f
+}
+
+func (pb *PathBar) notifyInteract() {
+	if pb.onInteract != nil {
+		pb.onInteract()
+	}
+}
+
+// SetActiveHighlight toggles the theme-accent outline drawn around the path
+// bar border to indicate the focused pane in split view.
+func (pb *PathBar) SetActiveHighlight(active bool) {
+	if pb.activeHighlight == active {
+		return
+	}
+	pb.activeHighlight = active
+	if pb.edit != nil && pb.edit.Alive() {
+		pb.edit.Update()
+	}
+}
+
+// ActiveHighlight reports whether the active-pane accent outline is enabled.
+func (pb *PathBar) ActiveHighlight() bool {
+	return pb.activeHighlight
+}
+
 // IsEditing reports whether the path bar is currently in text-only edit mode.
 func (pb *PathBar) IsEditing() bool {
 	return pb.editing
@@ -358,10 +428,15 @@ func (pb *PathBar) SetEditShortcutHint(shortcut string) {
 // RefreshPalette re-applies the breadcrumb background tint from the active
 // application palette so PathBar tracks runtime theme and system palette changes.
 func (pb *PathBar) RefreshPalette() {
-	if pb.editing || !pb.edit.Alive() {
+	if !pb.edit.Alive() {
 		return
 	}
-	pb.applyBreadcrumbPalette()
+	if !pb.editing {
+		pb.applyBreadcrumbPalette()
+	}
+	if pb.activeHighlight {
+		pb.edit.Update()
+	}
 }
 
 func (pb *PathBar) scrollToEnd() {
@@ -479,6 +554,7 @@ func (pb *PathBar) rebuildCrumbs() {
 
 		targetURL := seg.URL
 		btn.OnClicked(func(bool) {
+			pb.notifyInteract()
 			if pb.onNavigate != nil {
 				pb.onNavigate(targetURL)
 			}

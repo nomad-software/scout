@@ -48,38 +48,38 @@ func TestRecursiveFilterBarAndKeyboardFlow(t *testing.T) {
 		}
 
 		tv := w.Tree().Widget()
-		sv := w.searchView.Widget()
+		sv := w.activePane.searchView.Widget()
 
 		// Ctrl+F opens the search bar and focuses the search input without expanding any folders.
 		tv.SetFocus()
 		qutetest.Key(tv, qtcore.Key_F, qtcore.ControlModifier)
-		if !waitUntil(func() bool { return w.searchBar.IsVisible() }, 2*time.Second) {
+		if !waitUntil(func() bool { return w.activePane.searchBar.IsVisible() }, 2*time.Second) {
 			t.Errorf("Ctrl+F did not open search bar")
 			return
 		}
 
 		// Substring search ("deep") finds unexpanded alpha/nested/deep.txt recursively.
-		w.searchInput.SetText("deep")
+		w.activePane.searchInput.SetText("deep")
 		if !waitUntil(func() bool {
-			return w.searchActive && w.searchProg.Done && w.searchView.RowCount() == 1
+			return w.activePane.searchActive && w.activePane.searchProg.Done && w.activePane.searchView.RowCount() == 1
 		}, 3*time.Second) {
 			t.Errorf("recursive substring search failed for 'deep': active=%v done=%v rows=%d",
-				w.searchActive, w.searchProg.Done, w.searchView.RowCount())
+				w.activePane.searchActive, w.activePane.searchProg.Done, w.activePane.searchView.RowCount())
 			return
 		}
-		res, ok := w.searchView.ResultAt(0)
+		res, ok := w.activePane.searchView.ResultAt(0)
 		if !ok || res.Name != "deep.txt" || res.RelDir != "alpha/nested" {
 			t.Errorf("substring search result = %+v (ok=%v), want deep.txt in alpha/nested", res, ok)
 		}
 
 		// Default max depth (5) excludes level6_only.txt at depth 6.
-		w.searchInput.SetText("level6_only")
-		if !waitUntil(func() bool { return w.searchActive && w.searchProg.Done }, 3*time.Second) {
+		w.activePane.searchInput.SetText("level6_only")
+		if !waitUntil(func() bool { return w.activePane.searchActive && w.activePane.searchProg.Done }, 3*time.Second) {
 			t.Errorf("search for level6_only did not finish")
 			return
 		}
-		if w.searchView.RowCount() != 0 {
-			t.Errorf("expected 0 results for depth-6 file with default MaxDepth=5, got %d", w.searchView.RowCount())
+		if w.activePane.searchView.RowCount() != 0 {
+			t.Errorf("expected 0 results for depth-6 file with default MaxDepth=5, got %d", w.activePane.searchView.RowCount())
 		}
 
 		// Increasing Max depth to 6 in Settings immediately re-runs the active search and finds it.
@@ -93,9 +93,9 @@ func TestRecursiveFilterBarAndKeyboardFlow(t *testing.T) {
 			t.Fatalf("settings apply() failed for search max depth")
 		}
 		if !waitUntil(func() bool {
-			return w.searchActive && w.searchProg.Done && w.searchView.RowCount() == 1
+			return w.activePane.searchActive && w.activePane.searchProg.Done && w.activePane.searchView.RowCount() == 1
 		}, 3*time.Second) {
-			t.Errorf("expected depth-6 file after setting MaxDepth=6, got rows=%d", w.searchView.RowCount())
+			t.Errorf("expected depth-6 file after setting MaxDepth=6, got rows=%d", w.activePane.searchView.RowCount())
 			return
 		}
 		if saved, err := config.LoadFrom(cfgPath); err != nil || saved.Search.MaxDepth != 6 {
@@ -103,8 +103,8 @@ func TestRecursiveFilterBarAndKeyboardFlow(t *testing.T) {
 		}
 
 		// Pressing Down in searchInput focuses the search results view and selects row 0.
-		w.searchInput.SetFocus()
-		qutetest.Key(w.searchInput, qtcore.Key_Down, 0)
+		w.activePane.searchInput.SetFocus()
+		qutetest.Key(w.activePane.searchInput, qtcore.Key_Down, 0)
 		if !waitUntil(func() bool { return sv.HasFocus() }, 2*time.Second) {
 			t.Errorf("Down in searchInput did not move focus to search results view")
 		}
@@ -114,20 +114,20 @@ func TestRecursiveFilterBarAndKeyboardFlow(t *testing.T) {
 
 		// Pressing Escape in the search results view closes search and returns focus to file tree.
 		qutetest.Key(sv, qtcore.Key_Escape, 0)
-		if !waitUntil(func() bool { return !w.searchBar.IsVisible() && !w.searchActive && tv.HasFocus() }, 2*time.Second) {
+		if !waitUntil(func() bool { return !w.activePane.searchBar.IsVisible() && !w.activePane.searchActive && tv.HasFocus() }, 2*time.Second) {
 			t.Errorf("Escape in search results did not close search bar (visible=%v active=%v treeFocus=%v)",
-				w.searchBar.IsVisible(), w.searchActive, tv.HasFocus())
+				w.activePane.searchBar.IsVisible(), w.activePane.searchActive, tv.HasFocus())
 			return
 		}
 
 		// Ctrl+F toggles open and Ctrl+F again toggles closed.
 		qutetest.Key(tv, qtcore.Key_F, qtcore.ControlModifier)
-		if !waitUntil(func() bool { return w.searchBar.IsVisible() }, 2*time.Second) {
+		if !waitUntil(func() bool { return w.activePane.searchBar.IsVisible() }, 2*time.Second) {
 			t.Errorf("Ctrl+F did not reopen search bar")
 			return
 		}
-		qutetest.Key(w.searchInput, qtcore.Key_F, qtcore.ControlModifier)
-		if !waitUntil(func() bool { return !w.searchBar.IsVisible() }, 2*time.Second) {
+		qutetest.Key(w.activePane.searchInput, qtcore.Key_F, qtcore.ControlModifier)
+		if !waitUntil(func() bool { return !w.activePane.searchBar.IsVisible() }, 2*time.Second) {
 			t.Errorf("second Ctrl+F did not toggle search bar closed")
 		}
 	})
@@ -537,37 +537,37 @@ func TestKeyboardShortcutsPolish(t *testing.T) {
 
 		// Ctrl+L focuses path bar edit mode; Escape cancels back to tree.
 		qutetest.Key(tv, qtcore.Key_L, qtcore.ControlModifier)
-		if !waitUntil(func() bool { return w.pathBar.IsEditing() && w.pathBar.LineEdit().HasFocus() }, 2*time.Second) {
-			t.Errorf("Ctrl+L did not activate/focus pathBar (editing=%v)", w.pathBar.IsEditing())
+		if !waitUntil(func() bool { return w.activePane.pathBar.IsEditing() && w.activePane.pathBar.LineEdit().HasFocus() }, 2*time.Second) {
+			t.Errorf("Ctrl+L did not activate/focus pathBar (editing=%v)", w.activePane.pathBar.IsEditing())
 			return
 		}
-		qutetest.Key(w.pathBar.LineEdit(), qtcore.Key_Escape, 0)
-		if !waitUntil(func() bool { return !w.pathBar.IsEditing() && tv.HasFocus() }, 2*time.Second) {
+		qutetest.Key(w.activePane.pathBar.LineEdit(), qtcore.Key_Escape, 0)
+		if !waitUntil(func() bool { return !w.activePane.pathBar.IsEditing() && tv.HasFocus() }, 2*time.Second) {
 			t.Errorf("Escape in pathBar did not exit edit mode and refocus tree")
 			return
 		}
 
 		// Ctrl+L then Return on same path exits edit mode and refocuses tree.
 		qutetest.Key(tv, qtcore.Key_L, qtcore.ControlModifier)
-		if !waitUntil(func() bool { return w.pathBar.IsEditing() }, 2*time.Second) {
+		if !waitUntil(func() bool { return w.activePane.pathBar.IsEditing() }, 2*time.Second) {
 			t.Errorf("second Ctrl+L did not enter edit mode")
 			return
 		}
-		qutetest.Key(w.pathBar.LineEdit(), qtcore.Key_Return, 0)
-		if !waitUntil(func() bool { return !w.pathBar.IsEditing() && tv.HasFocus() }, 2*time.Second) {
+		qutetest.Key(w.activePane.pathBar.LineEdit(), qtcore.Key_Return, 0)
+		if !waitUntil(func() bool { return !w.activePane.pathBar.IsEditing() && tv.HasFocus() }, 2*time.Second) {
 			t.Errorf("Return in pathBar did not refocus tree")
 			return
 		}
 
 		// Ctrl+L then focusing the file tree exits path bar edit mode back to normal breadcrumb mode.
 		qutetest.Key(tv, qtcore.Key_L, qtcore.ControlModifier)
-		if !waitUntil(func() bool { return w.pathBar.IsEditing() && w.pathBar.LineEdit().HasFocus() }, 2*time.Second) {
+		if !waitUntil(func() bool { return w.activePane.pathBar.IsEditing() && w.activePane.pathBar.LineEdit().HasFocus() }, 2*time.Second) {
 			t.Errorf("third Ctrl+L did not enter edit mode")
 			return
 		}
 		tv.SetFocus()
-		if !waitUntil(func() bool { return !w.pathBar.IsEditing() && tv.HasFocus() }, 2*time.Second) {
-			t.Errorf("moving focus from pathBar to file tree did not exit edit mode (editing=%v, treeFocus=%v)", w.pathBar.IsEditing(), tv.HasFocus())
+		if !waitUntil(func() bool { return !w.activePane.pathBar.IsEditing() && tv.HasFocus() }, 2*time.Second) {
+			t.Errorf("moving focus from pathBar to file tree did not exit edit mode (editing=%v, treeFocus=%v)", w.activePane.pathBar.IsEditing(), tv.HasFocus())
 			return
 		}
 
@@ -694,7 +694,7 @@ func TestKeyboardShortcutsSettingsTab(t *testing.T) {
 		if got := w.shortcuts["refresh"].Key().ToString(); got != "Ctrl+R" {
 			t.Errorf("refresh QShortcut key = %q, want %q", got, "Ctrl+R")
 		}
-		if got := w.pathBar.EditButton().ToolTip(); got != "Edit path (Ctrl+G)" {
+		if got := w.activePane.pathBar.EditButton().ToolTip(); got != "Edit path (Ctrl+G)" {
 			t.Errorf("pathBar edit button tooltip = %q, want %q", got, "Edit path (Ctrl+G)")
 		}
 
@@ -787,29 +787,29 @@ func TestSearchFolderNavigationOpenContainingAndHiddenToggle(t *testing.T) {
 
 		// Search for ".hidden" with ShowHidden=false -> 0 matches; Ctrl+H reveals it live!
 		w.runAction("search")
-		w.searchInput.SetText("hidden")
-		if !waitUntil(func() bool { return w.searchActive && w.searchProg.Done }, 3*time.Second) {
+		w.activePane.searchInput.SetText("hidden")
+		if !waitUntil(func() bool { return w.activePane.searchActive && w.activePane.searchProg.Done }, 3*time.Second) {
 			t.Fatalf("search for hidden did not finish")
 		}
-		if w.searchView.RowCount() != 0 {
-			t.Errorf("expected 0 matches for hidden while ShowHidden=false, got %d", w.searchView.RowCount())
+		if w.activePane.searchView.RowCount() != 0 {
+			t.Errorf("expected 0 matches for hidden while ShowHidden=false, got %d", w.activePane.searchView.RowCount())
 		}
-		qutetest.Key(w.searchView.Widget(), qtcore.Key_H, qtcore.ControlModifier)
-		if !waitUntil(func() bool { return w.searchProg.Done && w.searchView.RowCount() == 1 }, 3*time.Second) {
-			t.Errorf("expected 1 match for .hidden after Ctrl+H, got %d", w.searchView.RowCount())
+		qutetest.Key(w.activePane.searchView.Widget(), qtcore.Key_H, qtcore.ControlModifier)
+		if !waitUntil(func() bool { return w.activePane.searchProg.Done && w.activePane.searchView.RowCount() == 1 }, 3*time.Second) {
+			t.Errorf("expected 1 match for .hidden after Ctrl+H, got %d", w.activePane.searchView.RowCount())
 		}
 
 		// Search for "deep.txt" and invoke "Open Containing Folder" from its context menu.
-		w.searchInput.SetText("deep.txt")
-		if !waitUntil(func() bool { return w.searchProg.Done && w.searchView.RowCount() == 1 }, 3*time.Second) {
-			t.Fatalf("search for deep.txt did not find 1 match (rows=%d)", w.searchView.RowCount())
+		w.activePane.searchInput.SetText("deep.txt")
+		if !waitUntil(func() bool { return w.activePane.searchProg.Done && w.activePane.searchView.RowCount() == 1 }, 3*time.Second) {
+			t.Fatalf("search for deep.txt did not find 1 match (rows=%d)", w.activePane.searchView.RowCount())
 		}
-		res, ok := w.searchView.ResultAt(0)
+		res, ok := w.activePane.searchView.ResultAt(0)
 		if !ok {
 			t.Fatalf("missing search result 0")
 		}
-		w.searchView.FocusFirstItem()
-		ctxMenu := w.buildSearchContextMenu(w.searchView.SelectedKFileItems(), res)
+		w.activePane.searchView.FocusFirstItem()
+		ctxMenu := w.buildSearchContextMenu(w.activePane, w.activePane.searchView.SelectedKFileItems(), res)
 		var openContaining *qtgui.QAction
 		for _, a := range ctxMenu.Actions() {
 			if strings.ReplaceAll(a.Text(), "&", "") == "Open Containing Folder" {
@@ -825,8 +825,8 @@ func TestSearchFolderNavigationOpenContainingAndHiddenToggle(t *testing.T) {
 		ctxMenu.Delete()
 
 		wantNested := bridge.NormalizeLocationURL(filepath.Join(root, "alpha", "nested"))
-		if !waitUntil(func() bool { return !w.searchActive && w.CurrentURL() == wantNested }, 3*time.Second) {
-			t.Errorf("Open Containing Folder: active=%v url=%q, want %q", w.searchActive, w.CurrentURL(), wantNested)
+		if !waitUntil(func() bool { return !w.activePane.searchActive && w.CurrentURL() == wantNested }, 3*time.Second) {
+			t.Errorf("Open Containing Folder: active=%v url=%q, want %q", w.activePane.searchActive, w.CurrentURL(), wantNested)
 		}
 
 		// Navigate back to root, search for folder "beta", activate it -> navigates into beta/.
@@ -835,15 +835,15 @@ func TestSearchFolderNavigationOpenContainingAndHiddenToggle(t *testing.T) {
 			t.Fatalf("Navigate(root) failed")
 		}
 		w.runAction("search")
-		w.searchInput.SetText("beta")
-		if !waitUntil(func() bool { return w.searchActive && w.searchProg.Done && w.searchView.RowCount() == 1 }, 3*time.Second) {
-			t.Fatalf("search for beta failed (rows=%d)", w.searchView.RowCount())
+		w.activePane.searchInput.SetText("beta")
+		if !waitUntil(func() bool { return w.activePane.searchActive && w.activePane.searchProg.Done && w.activePane.searchView.RowCount() == 1 }, 3*time.Second) {
+			t.Fatalf("search for beta failed (rows=%d)", w.activePane.searchView.RowCount())
 		}
-		w.searchView.FocusFirstItem()
-		qutetest.Key(w.searchView.Widget(), qtcore.Key_Return, 0)
+		w.activePane.searchView.FocusFirstItem()
+		qutetest.Key(w.activePane.searchView.Widget(), qtcore.Key_Return, 0)
 		wantBeta := bridge.NormalizeLocationURL(filepath.Join(root, "beta"))
-		if !waitUntil(func() bool { return !w.searchActive && w.CurrentURL() == wantBeta }, 3*time.Second) {
-			t.Errorf("activating folder in search results: active=%v url=%q, want %q", w.searchActive, w.CurrentURL(), wantBeta)
+		if !waitUntil(func() bool { return !w.activePane.searchActive && w.CurrentURL() == wantBeta }, 3*time.Second) {
+			t.Errorf("activating folder in search results: active=%v url=%q, want %q", w.activePane.searchActive, w.CurrentURL(), wantBeta)
 		}
 	})
 }
@@ -871,25 +871,25 @@ func TestSearchPasteSelectionPreservationAndNewFilePrompt(t *testing.T) {
 			t.Fatalf("expected 3 rows initially, got %d", w.Tree().RowCount())
 		}
 
-		// Search for "deep.txt" (inside alpha/nested) and verify activeTargetDirURL + Paste() in search mode.
+		// Search for "deep.txt" (inside alpha/nested) and verify targetDirURL + Paste() in search mode.
 		w.runAction("search")
-		w.searchInput.SetText("deep.txt")
-		if !waitUntil(func() bool { return w.searchActive && w.searchProg.Done && w.searchView.RowCount() == 1 }, 3*time.Second) {
-			t.Fatalf("search for deep.txt failed (rows=%d)", w.searchView.RowCount())
+		w.activePane.searchInput.SetText("deep.txt")
+		if !waitUntil(func() bool { return w.activePane.searchActive && w.activePane.searchProg.Done && w.activePane.searchView.RowCount() == 1 }, 3*time.Second) {
+			t.Fatalf("search for deep.txt failed (rows=%d)", w.activePane.searchView.RowCount())
 		}
-		// With no selection in search results, activeTargetDirURL falls back to loadedURL.
-		w.searchView.Widget().ClearSelection()
-		if got := w.activeTargetDirURL(); got != bridge.NormalizeLocationURL(root) {
-			t.Errorf("activeTargetDirURL(search, no sel) = %q, want %q", got, bridge.NormalizeLocationURL(root))
+		// With no selection in search results, targetDirURL falls back to loadedURL.
+		w.activePane.searchView.Widget().ClearSelection()
+		if got := w.activePane.targetDirURL(); got != bridge.NormalizeLocationURL(root) {
+			t.Errorf("targetDirURL(search, no sel) = %q, want %q", got, bridge.NormalizeLocationURL(root))
 		}
 
-		// With deep.txt selected, activeTargetDirURL resolves to alpha/nested and SelectedURLs returns deep.txt.
-		w.searchView.FocusFirstItem()
+		// With deep.txt selected, targetDirURL resolves to alpha/nested and SelectedURLs returns deep.txt.
+		w.activePane.searchView.FocusFirstItem()
 		qutetest.Wait(20)
-		if got := w.activeTargetDirURL(); got != nestedURL {
-			t.Errorf("activeTargetDirURL(search, file) = %q, want %q", got, nestedURL)
+		if got := w.activePane.targetDirURL(); got != nestedURL {
+			t.Errorf("targetDirURL(search, file) = %q, want %q", got, nestedURL)
 		}
-		if urls := w.searchView.SelectedURLs(); len(urls) != 1 || !strings.HasSuffix(urls[0], "/deep.txt") {
+		if urls := w.activePane.searchView.SelectedURLs(); len(urls) != 1 || !strings.HasSuffix(urls[0], "/deep.txt") {
 			t.Errorf("searchView.SelectedURLs() = %v, want [deep.txt]", urls)
 		}
 
@@ -908,24 +908,24 @@ func TestSearchPasteSelectionPreservationAndNewFilePrompt(t *testing.T) {
 		// and ClearIconCache / ApplyViewPrefs refresh populated rows cleanly.
 		r1 := search.Result{Name: "alpha", URL: alphaURL, IsDir: true}
 		r2 := search.Result{Name: "readme.md", URL: readmeURL, IsDir: false, Size: 12}
-		w.searchView.SetResults([]search.Result{r1, r2})
-		w.searchView.FocusFirstItem()
+		w.activePane.searchView.SetResults([]search.Result{r1, r2})
+		w.activePane.searchView.FocusFirstItem()
 		// Active target dir for a selected directory search result is that directory itself.
-		if got := w.activeTargetDirURL(); got != alphaURL {
-			t.Errorf("activeTargetDirURL(search, dir) = %q, want %q", got, alphaURL)
+		if got := w.activePane.targetDirURL(); got != alphaURL {
+			t.Errorf("targetDirURL(search, dir) = %q, want %q", got, alphaURL)
 		}
 		// Reorder results so "alpha" moves to row 1; selection must follow "alpha".
-		w.searchView.SetResults([]search.Result{r2, r1})
-		if sel := w.searchView.SelectedResults(); len(sel) != 1 || sel[0].URL != alphaURL {
+		w.activePane.searchView.SetResults([]search.Result{r2, r1})
+		if sel := w.activePane.searchView.SelectedResults(); len(sel) != 1 || sel[0].URL != alphaURL {
 			t.Errorf("SetResults did not preserve selection across reorder: %+v", sel)
 		}
-		w.searchView.ClearIconCache()
+		w.activePane.searchView.ClearIconCache()
 		updatedPrefs := w.cfg.View
 		updatedPrefs.SizeFormat = config.SizeFormatBytes
-		w.searchView.ApplyViewPrefs(updatedPrefs)
+		w.activePane.searchView.ApplyViewPrefs(updatedPrefs)
 
 		// Close search and test promptNewFile modal flow.
-		w.closeSearch()
+		w.activePane.closeSearch()
 		qutetest.WhenModal(t, func(m *qtwidgets.QWidget) {
 			var ed *qtwidgets.QLineEdit
 			var okBtn *qtwidgets.QPushButton

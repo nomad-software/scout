@@ -257,8 +257,30 @@ type searchResultsView struct {
 	onContextMenu func(globalPos qtcore.QPoint, clicked *search.Result)
 }
 
+// searchTreeView avoids backing-store scroll blitting on the viewport so
+// scrolling long search result lists always repaints cleanly without leaving
+// stale pixel strips along the bottom edge.
+type searchTreeView struct {
+	qtwidgets.QTreeViewBase
+}
+
+func (v *searchTreeView) ScrollContentsBy(dx, dy int) {
+	vp := v.Viewport()
+	if vp != nil && vp.Alive() && vp.UpdatesEnabled() {
+		vp.SetUpdatesEnabled(false)
+		v.Super().ScrollContentsBy(dx, dy)
+		vp.SetUpdatesEnabled(true)
+		vp.Update()
+		return
+	}
+	v.Super().ScrollContentsBy(dx, dy)
+	if vp != nil && vp.Alive() {
+		vp.Update()
+	}
+}
+
 func newSearchResultsView(parent qtwidgets.QWidgetLike, prefs config.ViewSettings) *searchResultsView {
-	view := qtwidgets.NewQTreeView(parent)
+	view := qtwidgets.NewQTreeViewWith(&searchTreeView{}, parent)
 	view.SetObjectName("searchResultsView")
 	view.SetRootIsDecorated(false)
 	view.SetItemsExpandable(false)

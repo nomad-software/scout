@@ -427,3 +427,50 @@ func TestPathBarEdgeCases(t *testing.T) {
 		keyEv.Delete()
 	})
 }
+
+func TestPathBarActiveHighlightAndInteract(t *testing.T) {
+	qutetest.Run(t, func() {
+		win := qtwidgets.NewQWidget(nil)
+		defer win.Delete()
+		win.Resize(420, 90)
+		lay := qtwidgets.NewQVBoxLayout(win)
+
+		pb := New(win, nil)
+		pb.SetURL("file:///home/gary")
+		lay.AddWidget(pb.Widget())
+		win.Show()
+		win.ActivateWindow()
+		qutetest.Wait(20)
+
+		if pb.ActiveHighlight() {
+			t.Errorf("ActiveHighlight should default to false")
+		}
+		pb.SetActiveHighlight(true)
+		if !pb.ActiveHighlight() {
+			t.Errorf("ActiveHighlight should be true after SetActiveHighlight(true)")
+		}
+		pb.RefreshPalette()
+		qutetest.Wait(20)
+		pb.SetActiveHighlight(false)
+		if pb.ActiveHighlight() {
+			t.Errorf("ActiveHighlight should be false after SetActiveHighlight(false)")
+		}
+
+		interacted := 0
+		pb.OnInteract(func() { interacted++ })
+		for _, child := range pb.scroll.Widget().Children() {
+			if btn := qtwidgets.QToolButtonCast(child); btn != nil && btn.Text() == "home" {
+				qutetest.Click(btn)
+				break
+			}
+		}
+		if interacted == 0 {
+			t.Errorf("clicking breadcrumb did not trigger OnInteract")
+		}
+		before := interacted
+		qutetest.Click(pb.EditButton())
+		if interacted <= before {
+			t.Errorf("clicking Edit button did not trigger OnInteract")
+		}
+	})
+}

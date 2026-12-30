@@ -331,7 +331,7 @@ func TestTrashConfirmationAndUndo(t *testing.T) {
 		// Cancel Move to Trash -> file stays intact.
 		cancelDone := false
 		clickModalButton(false)
-		ops.Trash(w.fileTree.SelectedURLs(), w.win.Ptr(), kiocore.AskUserActionInterfaceForceConfirmation, func(errMsg string) {
+		ops.Trash(w.activePane.fileTree.SelectedURLs(), w.win.Ptr(), kiocore.AskUserActionInterfaceForceConfirmation, func(errMsg string) {
 			if errMsg != "" {
 				t.Errorf("unexpected error on cancelled Trash: %s", errMsg)
 			}
@@ -350,7 +350,7 @@ func TestTrashConfirmationAndUndo(t *testing.T) {
 		beforeRec := recorded
 		confirmDone := false
 		clickModalButton(true)
-		ops.Trash(w.fileTree.SelectedURLs(), w.win.Ptr(), kiocore.AskUserActionInterfaceForceConfirmation, func(errMsg string) {
+		ops.Trash(w.activePane.fileTree.SelectedURLs(), w.win.Ptr(), kiocore.AskUserActionInterfaceForceConfirmation, func(errMsg string) {
 			if errMsg != "" {
 				t.Errorf("unexpected error on confirmed Trash: %s", errMsg)
 			}
@@ -440,8 +440,8 @@ func TestContextMenuAndCustomActions(t *testing.T) {
 			t.Errorf("readme.md not found")
 			return
 		}
-		fileItems := w.fileTree.SelectedItems()
-		menu := w.buildContextMenu(fileItems)
+		fileItems := w.activePane.fileTree.SelectedItems()
+		menu := w.buildContextMenu(w.activePane, fileItems)
 		defer menu.Delete()
 
 		findAction := func(m *qtwidgets.QMenu, label string) *qtgui.QAction {
@@ -508,7 +508,7 @@ func TestContextMenuAndCustomActions(t *testing.T) {
 		}
 
 		// Build empty-space context menu and verify folder custom action + New Folder + Undo + Properties.
-		emptyMenu := w.buildContextMenu(nil)
+		emptyMenu := w.buildContextMenu(w.activePane, nil)
 		defer emptyMenu.Delete()
 		for _, want := range []string{"New Folder…", "New Empty File…", "Open Terminal Here", "Properties"} {
 			if findAction(emptyMenu, want) == nil {
@@ -554,7 +554,7 @@ func TestDefaultCompressCustomAction(t *testing.T) {
 			t.Errorf("readme.md not found")
 			return
 		}
-		fileMenu := w.buildContextMenu(w.fileTree.SelectedItems())
+		fileMenu := w.buildContextMenu(w.activePane, w.activePane.fileTree.SelectedItems())
 		defer fileMenu.Delete()
 		fileCompress := findAction(fileMenu, "Compress to ZIP")
 		if fileCompress == nil {
@@ -567,7 +567,7 @@ func TestDefaultCompressCustomAction(t *testing.T) {
 			t.Errorf("beta folder not found")
 			return
 		}
-		dirMenu := w.buildContextMenu(w.fileTree.SelectedItems())
+		dirMenu := w.buildContextMenu(w.activePane, w.activePane.fileTree.SelectedItems())
 		defer dirMenu.Delete()
 		// Verify submenu arrow has comfortable horizontal breathing room past the label.
 		var folderOpenSub *qtwidgets.QMenu
@@ -675,13 +675,13 @@ func TestBatchRenameF2AndLivePreview(t *testing.T) {
 		}
 		qutetest.Wait(20)
 
-		selected := w.fileTree.SelectedItems()
+		selected := w.activePane.fileTree.SelectedItems()
 		if len(selected) != 4 {
 			t.Fatalf("selected count = %d, want 4", len(selected))
 		}
 
 		// Context menu should offer enabled "Batch Rename…" when multiple items are selected.
-		menu := w.buildContextMenu(selected)
+		menu := w.buildContextMenu(w.activePane, selected)
 		foundBatch := false
 		for _, a := range menu.Actions() {
 			if strings.ReplaceAll(a.Text(), "&", "") == "Batch Rename…" && a.IsEnabled() {
@@ -950,22 +950,22 @@ func TestSearchContextMenuPasteTargetAndUndoRefresh(t *testing.T) {
 		}
 
 		// Trigger recursive search for "needle".
-		w.toggleSearch()
-		w.searchInput.SetText("needle")
-		if !waitUntil(func() bool { return w.searchActive && w.searchView.RowCount() == 1 }, 5*time.Second) {
-			t.Fatalf("search did not find needle.txt (active=%v rows=%d)", w.searchActive, w.searchView.RowCount())
+		w.activePane.toggleSearch()
+		w.activePane.searchInput.SetText("needle")
+		if !waitUntil(func() bool { return w.activePane.searchActive && w.activePane.searchView.RowCount() == 1 }, 5*time.Second) {
+			t.Fatalf("search did not find needle.txt (active=%v rows=%d)", w.activePane.searchActive, w.activePane.searchView.RowCount())
 		}
 
 		// Copy extra.txt onto clipboard, then open search context menu on needle.txt (in nested/).
 		ops.CopyToClipboard([]string{bridge.NormalizeLocationURL(srcFile)}, false)
-		res, ok := w.searchView.ResultAt(0)
+		res, ok := w.activePane.searchView.ResultAt(0)
 		if !ok {
 			t.Fatalf("missing search result 0")
 		}
 		item := kiocore.NewKFileItemWithUrl(res.URL)
 		defer item.Delete()
 
-		menu := w.buildSearchContextMenu([]*kiocore.KFileItem{item}, res)
+		menu := w.buildSearchContextMenu(w.activePane, []*kiocore.KFileItem{item}, res)
 		defer menu.Delete()
 
 		var pasteAct *qtgui.QAction
@@ -992,18 +992,18 @@ func TestSearchContextMenuPasteTargetAndUndoRefresh(t *testing.T) {
 
 		// Now search for "extra", verify 2 matches (root/extra.txt and nested/extra.txt),
 		// then Undo the paste and verify OnUndoFinished refreshes search results down to 1 match.
-		w.searchInput.SetText("extra")
-		if !waitUntil(func() bool { return w.searchView.RowCount() == 2 }, 5*time.Second) {
-			t.Fatalf("expected 2 'extra' search matches, got %d", w.searchView.RowCount())
+		w.activePane.searchInput.SetText("extra")
+		if !waitUntil(func() bool { return w.activePane.searchView.RowCount() == 2 }, 5*time.Second) {
+			t.Fatalf("expected 2 'extra' search matches, got %d", w.activePane.searchView.RowCount())
 		}
 		if !w.Undo() {
 			t.Fatalf("Undo() returned false")
 		}
 		if !waitUntil(func() bool {
 			_, err := os.Stat(pastedInNested)
-			return os.IsNotExist(err) && w.searchView.RowCount() == 1
+			return os.IsNotExist(err) && w.activePane.searchView.RowCount() == 1
 		}, 5*time.Second) {
-			t.Errorf("Undo did not remove %s and refresh search results (rows=%d)", pastedInNested, w.searchView.RowCount())
+			t.Errorf("Undo did not remove %s and refresh search results (rows=%d)", pastedInNested, w.activePane.searchView.RowCount())
 		}
 	})
 }
@@ -1031,7 +1031,7 @@ func TestSearchCustomActionNamedRenameAndBatchRenameInvalidStatus(t *testing.T) 
 		item := kiocore.NewKFileItemWithUrl(readmeURL)
 		defer item.Delete()
 
-		menu := w.buildSearchContextMenu([]*kiocore.KFileItem{item}, search.Result{
+		menu := w.buildSearchContextMenu(w.activePane, []*kiocore.KFileItem{item}, search.Result{
 			Name: "readme.md",
 			URL:  readmeURL,
 		})

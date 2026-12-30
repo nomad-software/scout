@@ -13,12 +13,12 @@ import (
 	"github.com/nomad-software/qute/qtwidgets"
 )
 
-func (w *MainWindow) showContextMenu(globalPos qtcore.QPoint, clicked *kiocore.KFileItem) {
-	items := w.fileTree.SelectedItems()
+func (w *MainWindow) showContextMenu(p *filePane, globalPos qtcore.QPoint, clicked *kiocore.KFileItem) {
+	items := p.fileTree.SelectedItems()
 	if len(items) == 0 && clicked != nil && !clicked.IsNull() {
 		items = []*kiocore.KFileItem{clicked}
 	}
-	menu := w.buildContextMenu(items)
+	menu := w.buildContextMenu(p, items)
 	defer func() {
 		if menu.Alive() {
 			menu.DeleteLater()
@@ -27,11 +27,11 @@ func (w *MainWindow) showContextMenu(globalPos qtcore.QPoint, clicked *kiocore.K
 	menu.ExecAt(globalPos)
 }
 
-func (w *MainWindow) showSearchContextMenu(globalPos qtcore.QPoint, clicked *search.Result) {
+func (w *MainWindow) showSearchContextMenu(p *filePane, globalPos qtcore.QPoint, clicked *search.Result) {
 	if clicked == nil {
 		return
 	}
-	items := w.searchView.SelectedKFileItems()
+	items := p.searchView.SelectedKFileItems()
 	if len(items) == 0 {
 		if it := kiocore.NewKFileItemWithUrl(clicked.URL); it != nil && !it.IsNull() {
 			items = []*kiocore.KFileItem{it}
@@ -40,7 +40,7 @@ func (w *MainWindow) showSearchContextMenu(globalPos qtcore.QPoint, clicked *sea
 	if len(items) == 0 {
 		return
 	}
-	menu := w.buildSearchContextMenu(items, *clicked)
+	menu := w.buildSearchContextMenu(p, items, *clicked)
 	defer func() {
 		if menu.Alive() {
 			menu.DeleteLater()
@@ -49,27 +49,27 @@ func (w *MainWindow) showSearchContextMenu(globalPos qtcore.QPoint, clicked *sea
 	menu.ExecAt(globalPos)
 }
 
-func (w *MainWindow) buildSearchContextMenu(items []*kiocore.KFileItem, clicked search.Result) *qtwidgets.QMenu {
+func (w *MainWindow) buildSearchContextMenu(p *filePane, items []*kiocore.KFileItem, clicked search.Result) *qtwidgets.QMenu {
 	menu := qtwidgets.NewQMenu(w.win)
 	menu.SetObjectName("searchResultsContextMenu")
 
 	parentURL := kiocore.UpUrl(clicked.URL)
 	defaultDir := parentURL
 	if defaultDir == "" {
-		defaultDir = w.loadedURL
+		defaultDir = p.loadedURL
 	}
 
 	// Populate selection items first so addOpenWithMenu operates on an empty menu,
 	// then prepend "Open Containing Folder" at the top. Inline rename only operates
 	// on the tree view, so disable single-item Rename inside flat search results.
-	w.populateSelectionContextMenu(menu, items, defaultDir, false)
+	w.populateSelectionContextMenu(p, menu, items, defaultDir, false)
 
 	if parentURL != "" {
 		openFolder := qtgui.NewQActionWithText("Open Containing Folder", menu)
 		openFolder.OnTriggered(func(bool) {
-			w.closeSearch()
-			w.Navigate(parentURL)
-			w.fileTree.Widget().SetFocus()
+			p.closeSearch()
+			p.navigate(parentURL)
+			p.fileTree.Widget().SetFocus()
 		})
 		if existing := menu.Actions(); len(existing) > 0 {
 			first := existing[0]
@@ -84,21 +84,21 @@ func (w *MainWindow) buildSearchContextMenu(items []*kiocore.KFileItem, clicked 
 	return menu
 }
 
-func (w *MainWindow) buildContextMenu(items []*kiocore.KFileItem) *qtwidgets.QMenu {
+func (w *MainWindow) buildContextMenu(p *filePane, items []*kiocore.KFileItem) *qtwidgets.QMenu {
 	menu := qtwidgets.NewQMenu(w.win)
 	menu.SetObjectName("fileTreeContextMenu")
 
 	if len(items) == 0 {
-		w.populateEmptyContextMenu(menu)
+		w.populateEmptyContextMenu(p, menu)
 		return menu
 	}
 
-	w.populateSelectionContextMenu(menu, items, w.fileTree.TargetDirURL(), true)
+	w.populateSelectionContextMenu(p, menu, items, p.fileTree.TargetDirURL(), true)
 	ensureSubmenuSpacing(menu)
 	return menu
 }
 
-func (w *MainWindow) populateEmptyContextMenu(menu *qtwidgets.QMenu) {
+func (w *MainWindow) populateEmptyContextMenu(p *filePane, menu *qtwidgets.QMenu) {
 	newFolder := menu.AddActionText("New Folder…")
 	newFolder.OnTriggered(func(bool) { w.promptNewFolder() })
 
@@ -107,10 +107,10 @@ func (w *MainWindow) populateEmptyContextMenu(menu *qtwidgets.QMenu) {
 
 	menu.AddSeparator()
 
-	pasteText, canPaste := ops.PasteLabel(w.loadedURL)
+	pasteText, canPaste := ops.PasteLabel(p.loadedURL)
 	pasteAct := menu.AddActionText(pasteText)
 	pasteAct.SetEnabled(canPaste)
-	pasteAct.OnTriggered(func(bool) { w.PasteInto(w.loadedURL) })
+	pasteAct.OnTriggered(func(bool) { w.PasteInto(p.loadedURL) })
 
 	undoText := "Undo"
 	canUndo := ops.CanUndo()
@@ -123,17 +123,17 @@ func (w *MainWindow) populateEmptyContextMenu(menu *qtwidgets.QMenu) {
 	undoAct.SetEnabled(canUndo)
 	undoAct.OnTriggered(func(bool) { w.Undo() })
 
-	w.appendCustomActions(menu, nil, w.loadedURL)
+	w.appendCustomActions(menu, nil, p.loadedURL)
 
 	menu.AddSeparator()
 
 	props := menu.AddActionText("Properties")
 	props.OnTriggered(func(bool) {
-		ops.ShowProperties(nil, w.loadedURL, w.win.Ptr())
+		ops.ShowProperties(nil, p.loadedURL, w.win.Ptr())
 	})
 }
 
-func (w *MainWindow) populateSelectionContextMenu(menu *qtwidgets.QMenu, items []*kiocore.KFileItem, defaultDirURL string, allowSingleRename bool) {
+func (w *MainWindow) populateSelectionContextMenu(p *filePane, menu *qtwidgets.QMenu, items []*kiocore.KFileItem, defaultDirURL string, allowSingleRename bool) {
 	w.addOpenWithMenu(menu, items)
 	menu.AddSeparator()
 
@@ -185,7 +185,7 @@ func (w *MainWindow) populateSelectionContextMenu(menu *qtwidgets.QMenu, items [
 
 	propsAct := menu.AddActionText("Properties")
 	propsAct.OnTriggered(func(bool) {
-		ops.ShowProperties(items, w.loadedURL, w.win.Ptr())
+		ops.ShowProperties(items, p.loadedURL, w.win.Ptr())
 	})
 }
 

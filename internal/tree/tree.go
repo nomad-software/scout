@@ -612,9 +612,33 @@ type FileTree struct {
 	onEscape      func()
 }
 
+// scrollTreeView prevents QWidget::scroll from blitting pixels in the
+// QBackingStore during ScrollContentsBy and schedules a full viewport repaint
+// instead. On Qt 6 Wayland (especially under fractional DPI scaling),
+// backing-store blitting can leave stale pixel strips along the bottom edge of
+// the file pane when scrolling long lists.
+type scrollTreeView struct {
+	qtwidgets.QTreeViewBase
+}
+
+func (v *scrollTreeView) ScrollContentsBy(dx, dy int) {
+	vp := v.Viewport()
+	if vp != nil && vp.Alive() && vp.UpdatesEnabled() {
+		vp.SetUpdatesEnabled(false)
+		v.Super().ScrollContentsBy(dx, dy)
+		vp.SetUpdatesEnabled(true)
+		vp.Update()
+		return
+	}
+	v.Super().ScrollContentsBy(dx, dy)
+	if vp != nil && vp.Alive() {
+		vp.Update()
+	}
+}
+
 // New constructs a FileTree parented to parent and applies initial view preferences.
 func New(parent qtwidgets.QWidgetLike, prefs config.ViewSettings) *FileTree {
-	view := qtwidgets.NewQTreeView(parent)
+	view := qtwidgets.NewQTreeViewWith(&scrollTreeView{}, parent)
 	view.SetObjectName("fileTreeView")
 	view.SetItemsExpandable(true)
 	view.SetRootIsDecorated(true)

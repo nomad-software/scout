@@ -1046,3 +1046,79 @@ func TestInlineRenameInPlaceWithSubDelimPaths(t *testing.T) {
 		}
 	})
 }
+
+type paintRectSpy struct {
+	qtcore.QObjectBase
+	rects []qtcore.QRect
+}
+
+func (s *paintRectSpy) EventFilter(_ *qtcore.QObject, ev *qtcore.QEvent) bool {
+	if ev.Type() == qtcore.QEventPaint {
+		if pe := qtgui.QPaintEventFromPtr(ev.Ptr(), qtcore.Borrowed); pe != nil {
+			s.rects = append(s.rects, pe.Rect())
+		}
+	}
+	return false
+}
+
+func TestFileTreeScrollFullViewportRepaint(t *testing.T) {
+	root := t.TempDir()
+	for i := 1; i <= 60; i++ {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("item_%03d.txt", i)), []byte("data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rootURL := bridge.NormalizeLocationURL(root)
+
+	qutetest.Run(t, func() {
+		attachKIO()
+		win := qtwidgets.NewQWidget(nil)
+		defer win.Delete()
+		win.Resize(700, 360)
+		lay := qtwidgets.NewQVBoxLayout(win)
+		ft := New(win, config.Default().View)
+		lay.AddWidget(ft.Widget())
+		win.Show()
+
+		ft.OpenURL(rootURL)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) && ft.RowCount() != 60 {
+			qutetest.Wait(20)
+		}
+		if ft.RowCount() != 60 {
+			t.Fatalf("RowCount = %d, want 60", ft.RowCount())
+		}
+		qutetest.Wait(30)
+
+		vp := ft.Widget().Viewport()
+		vbar := ft.Widget().VerticalScrollBar()
+		if vbar.Maximum() <= 0 {
+			t.Fatalf("expected scrollable list, got vbar.Maximum()=%d", vbar.Maximum())
+		}
+
+		spy := &paintRectSpy{}
+		qtcore.NewQObjectWith(spy, vp)
+		vp.InstallEventFilter(spy)
+
+		for _, target := range []int{1, 4, vbar.Maximum(), vbar.Maximum() - 3, 0} {
+			spy.rects = nil
+			vbar.SetValue(target)
+			qutetest.Wait(20)
+			if len(spy.rects) == 0 {
+				t.Errorf("scroll to %d did not trigger viewport repaint", target)
+				continue
+			}
+			want := vp.Rect()
+			full := false
+			for _, r := range spy.rects {
+				if r == want {
+					full = true
+					break
+				}
+			}
+			if !full {
+				t.Errorf("scroll to %d painted partial rects %+v, want full viewport %+v", target, spy.rects, want)
+			}
+		}
+	})
+}

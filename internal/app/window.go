@@ -1,27 +1,23 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"net/url"
 	"os"
 	"strings"
 	"unsafe"
 
-	"github.com/nomad-software/scout/internal/bridge"
-	"github.com/nomad-software/scout/internal/config"
-	"github.com/nomad-software/scout/internal/desktop"
-	"github.com/nomad-software/scout/internal/icons"
-	"github.com/nomad-software/scout/internal/ops"
-	"github.com/nomad-software/scout/internal/pathbar"
-	"github.com/nomad-software/scout/internal/search"
-	"github.com/nomad-software/scout/internal/tree"
 	"github.com/nomad-software/gokio/kiocore"
 	"github.com/nomad-software/gokio/kiofilewidgets"
-	"github.com/nomad-software/qute"
 	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtgui"
 	"github.com/nomad-software/qute/qtwidgets"
+	"github.com/nomad-software/scout/internal/bridge"
+	"github.com/nomad-software/scout/internal/config"
+	"github.com/nomad-software/scout/internal/desktop"
+	"github.com/nomad-software/scout/internal/ops"
+	"github.com/nomad-software/scout/internal/pathbar"
+	"github.com/nomad-software/scout/internal/tree"
 )
 
 // Options configures a new MainWindow.
@@ -31,29 +27,21 @@ type Options struct {
 }
 
 // MainWindow owns the top-level scout window and coordinates the toolbar,
-// full-path URL bar, Places sidebar, expandable tree view, inline search bar,
-// status bar, Settings dialog, and JSON config persistence.
+// Places sidebar, one or two split file panes (each with its own path bar,
+// inline search bar, and expandable tree view), status bar, Settings dialog,
+// and JSON config persistence.
 type MainWindow struct {
-	win             *qtwidgets.QMainWindow
-	toolbar         *qtwidgets.QToolBar
-	acts            map[string]*qtgui.QAction
-	shortcuts       map[string]*qtgui.QShortcut
-	searchShortcuts map[string]*qtgui.QShortcut
-	splitter        *qtwidgets.QSplitter
-	pathBar         *pathbar.PathBar
-	placesMod       *kiofilewidgets.KFilePlacesModel
-	placesView      *kiofilewidgets.KFilePlacesView
-	rightStack      *qtwidgets.QStackedWidget
-	fileTree        *tree.FileTree
-	searchView      *searchResultsView
-
-	searchBar    *qtwidgets.QWidget
-	searchInput  *qtwidgets.QLineEdit
-	searchTimer  *qtcore.QTimer
-	searchCancel context.CancelFunc
-	searchGen    uint64
-	searchActive bool
-	searchProg   search.Progress
+	win          *qtwidgets.QMainWindow
+	toolbar      *qtwidgets.QToolBar
+	acts         map[string]*qtgui.QAction
+	shortcuts    map[string]*qtgui.QShortcut
+	splitter     *qtwidgets.QSplitter
+	paneSplitter *qtwidgets.QSplitter
+	placesMod    *kiofilewidgets.KFilePlacesModel
+	placesView   *kiofilewidgets.KFilePlacesView
+	leftPane     *filePane
+	rightPane    *filePane
+	activePane   *filePane
 
 	statusLeft  *qtwidgets.QLabel
 	statusRight *qtwidgets.QLabel
@@ -64,12 +52,6 @@ type MainWindow struct {
 	saveTimer      *qtcore.QTimer
 	undoDisconnect func()
 	ready          bool
-	loadedURL      string
-	history        []string
-	histIndex      int
-	freeSpaceID    uint64
-	freeSpaceAvail uint64
-	hasFreeSpace   bool
 }
 
 // NewWindow creates and wires the main file manager window.
@@ -121,13 +103,12 @@ func NewWindow(opts Options) *MainWindow {
 	win.SetMinimumSize(config.MinWindowWidth, config.MinWindowHeight)
 
 	w := &MainWindow{
-		win:             win,
-		acts:            make(map[string]*qtgui.QAction),
-		shortcuts:       make(map[string]*qtgui.QShortcut),
-		searchShortcuts: make(map[string]*qtgui.QShortcut),
-		cfgPath:         cfgPath,
-		cfg:             cfg,
-		cfgLoadFailed:   cfgLoadFailed,
+		win:           win,
+		acts:          make(map[string]*qtgui.QAction),
+		shortcuts:     make(map[string]*qtgui.QShortcut),
+		cfgPath:       cfgPath,
+		cfg:           cfg,
+		cfgLoadFailed: cfgLoadFailed,
 	}
 
 	// Debounced timer for persisting window geometry / splitter / view prefs.
@@ -136,14 +117,6 @@ func NewWindow(opts Options) *MainWindow {
 	w.saveTimer.SetInterval(350)
 	w.saveTimer.OnTimeout(func() {
 		_ = w.SaveSettings()
-	})
-
-	// Short debounce timer for recursive search as the user types.
-	w.searchTimer = qtcore.NewQTimer(win)
-	w.searchTimer.SetSingleShot(true)
-	w.searchTimer.SetInterval(60)
-	w.searchTimer.OnTimeout(func() {
-		w.startRecursiveSearch()
 	})
 
 	w.makeActions()
@@ -163,7 +136,7 @@ func NewWindow(opts Options) *MainWindow {
 	w.placesMod = kiofilewidgets.NewKFilePlacesModel(win.Ptr())
 	w.placesMod.SetSupportedSchemes(schemes)
 
-	// Main splitter: Places sidebar | Right pane (path bar + search bar + expandable tree).
+	// Main splitter: Places sidebar | Pane splitter (one or two file panes).
 	w.splitter = qtwidgets.NewQSplitterWithOrientation(qtcore.Horizontal, central)
 	w.splitter.SetObjectName("mainSplitter")
 	w.splitter.SetChildrenCollapsible(false)
@@ -174,35 +147,28 @@ func NewWindow(opts Options) *MainWindow {
 	w.placesView.SetDropOnPlaceEnabled(true)
 	placesItemView := qtwidgets.QAbstractItemViewFromPtr(w.placesView.Ptr(), qtcore.Borrowed)
 	placesItemView.SetIconSize(qtcore.QSize{Width: 22, Height: 22})
+	if vbar := placesItemView.VerticalScrollBar(); vbar != nil {
+		vbar.OnValueChanged(func(int) {
+			if vp := placesItemView.Viewport(); vp != nil && vp.Alive() {
+				vp.Update()
+			}
+		})
+	}
 	suppressTooltips(placesItemView, placesItemView, placesItemView.Viewport())
 	placesWidget := bridge.Widget(w.placesView.Ptr())
 	placesWidget.SetObjectName("placesView")
 	placesWidget.SetMinimumWidth(config.MinSidebarWidth)
 	w.splitter.AddWidget(placesWidget)
 
-	rightPane := qtwidgets.NewQWidget(w.splitter)
-	rightPane.SetObjectName("rightPane")
-	rightLayout := qtwidgets.NewQVBoxLayout(rightPane)
-	rightLayout.SetContentsMargins(qtcore.QMargins{})
-	rightLayout.SetSpacing(0)
+	w.paneSplitter = qtwidgets.NewQSplitterWithOrientation(qtcore.Horizontal, w.splitter)
+	w.paneSplitter.SetObjectName("paneSplitter")
+	w.paneSplitter.SetChildrenCollapsible(false)
 
-	// Path bar sits above the file tree (not above the Places sidebar).
-	pathBarRow := w.buildPathBar(rightPane)
-	rightLayout.AddWidget(pathBarRow)
-
-	w.searchBar = w.buildSearchBar(rightPane)
-	w.searchBar.SetVisible(false)
-	rightLayout.AddWidget(w.searchBar)
-
-	w.rightStack = qtwidgets.NewQStackedWidget(rightPane)
-	w.rightStack.SetObjectName("rightStack")
-	w.fileTree = tree.New(w.rightStack, cfg.View)
-	w.fileTree.SetMainWindow(win.Ptr())
-	w.searchView = newSearchResultsView(w.rightStack, cfg.View)
-	w.rightStack.AddWidget(w.fileTree.Widget())
-	w.rightStack.AddWidget(w.searchView.Widget())
-	rightLayout.AddWidgetFull(w.rightStack, 1, 0)
-	w.splitter.AddWidget(rightPane)
+	w.leftPane = w.newFilePane(w.paneSplitter, "leftPane")
+	w.activePane = w.leftPane
+	w.paneSplitter.AddWidget(w.leftPane.container)
+	w.paneSplitter.SetStretchFactor(0, 1)
+	w.splitter.AddWidget(w.paneSplitter)
 
 	w.splitter.SetStretchFactor(0, 0)
 	w.splitter.SetStretchFactor(1, 1)
@@ -267,9 +233,9 @@ func NewWindow(opts Options) *MainWindow {
 	ops.InitUndo(win.Ptr())
 
 	w.ready = true
-	w.history = []string{startURL}
-	w.histIndex = 0
-	w.loadLocation(startURL)
+	w.leftPane.history = []string{startURL}
+	w.leftPane.histIndex = 0
+	w.leftPane.loadLocation(startURL)
 	return w
 }
 
@@ -285,14 +251,13 @@ func (w *MainWindow) Show() {
 
 // Delete destroys the main window and all parented child widgets/models.
 func (w *MainWindow) Delete() {
-	w.cancelSearch()
+	w.forEachPane(func(p *filePane) {
+		p.cleanup()
+	})
 	if w.saveTimer != nil && w.saveTimer.Alive() {
 		w.saveTimer.Stop()
 	}
 	w.disconnectUndo()
-	if w.searchView != nil {
-		w.searchView.Cleanup()
-	}
 	if w.win != nil && w.win.Alive() {
 		w.win.Delete()
 	}
@@ -305,82 +270,199 @@ func (w *MainWindow) disconnectUndo() {
 	}
 }
 
-func (w *MainWindow) focusActiveView() {
-	if w.searchActive && w.searchView != nil && w.searchView.Widget().Alive() {
-		w.searchView.Widget().SetFocus()
+func (w *MainWindow) forEachPane(fn func(*filePane)) {
+	if w.leftPane != nil {
+		fn(w.leftPane)
+	}
+	if w.rightPane != nil {
+		fn(w.rightPane)
+	}
+}
+
+func (w *MainWindow) refreshActiveSearches() {
+	if !w.win.Alive() {
 		return
 	}
-	if w.fileTree != nil && w.fileTree.Widget().Alive() {
-		w.fileTree.Widget().SetFocus()
-	}
-}
-
-// Tree returns the expandable FileTree component.
-func (w *MainWindow) Tree() *tree.FileTree {
-	return w.fileTree
-}
-
-// CurrentURL returns the currently loaded directory URL.
-func (w *MainWindow) CurrentURL() string {
-	return w.loadedURL
-}
-
-// Navigate navigates to rawURL (local path or KIO URL), pushing it onto
-// navigation history and updating the full-path bar, Places highlight, and tree.
-func (w *MainWindow) Navigate(rawURL string) {
-	u := bridge.NormalizeLocationURL(rawURL)
-	if u == "" || bridge.IsExcludedScheme(u) {
-		return
-	}
-	if u == w.loadedURL {
-		if w.searchActive {
-			w.closeSearch()
+	w.forEachPane(func(p *filePane) {
+		if p.searchActive {
+			p.startRecursiveSearch()
 		}
+	})
+}
+
+func (w *MainWindow) focusActiveView() {
+	if w.activePane != nil {
+		w.activePane.focusActiveView()
+	}
+}
+
+// IsSplit reports whether split view (two side-by-side panes) is active.
+func (w *MainWindow) IsSplit() bool {
+	return w.rightPane != nil
+}
+
+// ToggleSplit switches between single-pane mode and two-pane split mode.
+func (w *MainWindow) ToggleSplit() {
+	w.SetSplit(!w.IsSplit())
+}
+
+// SetSplit enters or exits split view. Opening split view opens the second pane
+// to the left pane's current directory and focuses it; closing split view
+// always keeps the left pane.
+func (w *MainWindow) SetSplit(enabled bool) {
+	if !w.win.Alive() {
 		return
 	}
-	w.pushHistory(u)
-	w.loadLocation(u)
+	if enabled {
+		if w.rightPane != nil {
+			w.syncSplitAction(true)
+			return
+		}
+		// Copy live view preferences from the primary pane so the second pane
+		// inherits hidden-file visibility, column settings, and sorting.
+		w.leftPane.fileTree.CapturePrefs(&w.cfg.View)
+
+		rp := w.newFilePane(w.paneSplitter, "rightPane")
+		w.rightPane = rp
+		w.paneSplitter.AddWidget(rp.container)
+		w.paneSplitter.SetStretchFactor(0, 1)
+		w.paneSplitter.SetStretchFactor(1, 1)
+		rp.applyShortcuts(w.cfg.Keybindings)
+
+		total := w.paneSplitter.Width()
+		if total <= 0 {
+			total = w.win.Width() - w.cfg.Window.SidebarWidth
+		}
+		if total > 0 {
+			half := total / 2
+			w.paneSplitter.SetSizes([]int{half, total - half})
+		}
+
+		startURL := w.leftPane.loadedURL
+		rp.history = []string{startURL}
+		rp.histIndex = 0
+		rp.loadLocation(startURL)
+
+		w.syncSplitAction(true)
+		w.setActivePane(rp)
+		rp.focusActiveView()
+		return
+	}
+
+	if w.rightPane == nil {
+		w.syncSplitAction(false)
+		return
+	}
+	rp := w.rightPane
+	w.rightPane = nil
+	w.activePane = w.leftPane
+	rp.destroy()
+
+	w.syncSplitAction(false)
+	w.updatePaneHighlights()
+	w.syncActivePaneUI()
+	w.leftPane.focusActiveView()
 }
 
-// GoBack navigates one step backward in history.
+func (w *MainWindow) syncSplitAction(checked bool) {
+	act := w.acts["split"]
+	if act == nil || !act.Alive() || act.IsChecked() == checked {
+		return
+	}
+	prev := act.BlockSignals(true)
+	act.SetChecked(checked)
+	act.BlockSignals(prev)
+}
+
+// SwitchPane moves focus to the other pane when split view is active.
+func (w *MainWindow) SwitchPane() {
+	if !w.IsSplit() {
+		return
+	}
+	next := w.rightPane
+	if w.activePane == w.rightPane {
+		next = w.leftPane
+	}
+	w.setActivePane(next)
+	next.focusActiveView()
+}
+
+func (w *MainWindow) setActivePane(p *filePane) {
+	if p == nil || !p.alive() {
+		return
+	}
+	if p == w.activePane {
+		w.updatePaneHighlights()
+		return
+	}
+	if prev := w.activePane; prev != nil && prev.alive() && prev.pathBar != nil && prev.pathBar.IsEditing() {
+		prev.pathBar.SetEditing(false)
+	}
+	w.activePane = p
+	w.updatePaneHighlights()
+	w.syncActivePaneUI()
+}
+
+func (w *MainWindow) updatePaneHighlights() {
+	split := w.IsSplit()
+	if w.leftPane != nil && w.leftPane.pathBar != nil {
+		w.leftPane.pathBar.SetActiveHighlight(split && w.activePane == w.leftPane)
+	}
+	if w.rightPane != nil && w.rightPane.pathBar != nil {
+		w.rightPane.pathBar.SetActiveHighlight(split && w.activePane == w.rightPane)
+	}
+}
+
+func (w *MainWindow) syncActivePaneUI() {
+	p := w.activePane
+	if p == nil || !p.alive() || !w.win.Alive() {
+		return
+	}
+	w.win.SetWindowTitle(windowTitle(p.loadedURL))
+	placesURL := p.placesURL
+	if placesURL == "" {
+		placesURL = p.loadedURL
+	}
+	w.placesView.SetUrl(placesURL)
+	w.updateNavButtons()
+	if p.searchActive {
+		w.updateSearchStatus(p)
+	} else {
+		w.updateStatus(p, p.fileTree.Status())
+	}
+	w.updateFreeSpaceLabel(p)
+}
+
+// Tree returns the expandable FileTree component of the currently focused pane.
+func (w *MainWindow) Tree() *tree.FileTree {
+	return w.activePane.fileTree
+}
+
+// CurrentURL returns the currently loaded directory URL of the focused pane.
+func (w *MainWindow) CurrentURL() string {
+	return w.activePane.loadedURL
+}
+
+// Navigate navigates the focused pane to rawURL (local path or KIO URL),
+// pushing it onto navigation history and updating its path bar, Places
+// highlight, and tree.
+func (w *MainWindow) Navigate(rawURL string) {
+	w.activePane.navigate(rawURL)
+}
+
+// GoBack navigates the focused pane one step backward in history.
 func (w *MainWindow) GoBack() bool {
-	if w.histIndex <= 0 {
-		return false
-	}
-	w.histIndex--
-	w.loadLocation(w.history[w.histIndex])
-	return true
+	return w.activePane.goBack()
 }
 
-// GoForward navigates one step forward in history.
+// GoForward navigates the focused pane one step forward in history.
 func (w *MainWindow) GoForward() bool {
-	if w.histIndex+1 >= len(w.history) {
-		return false
-	}
-	w.histIndex++
-	w.loadLocation(w.history[w.histIndex])
-	return true
+	return w.activePane.goForward()
 }
 
-// GoUp navigates to the parent directory.
+// GoUp navigates the focused pane to the parent directory.
 func (w *MainWindow) GoUp() bool {
-	if !hasParentURL(w.loadedURL) {
-		return false
-	}
-	parent := bridge.NormalizeLocationURL(kiocore.UpUrl(w.loadedURL))
-	if parent == "" || parent == w.loadedURL {
-		return false
-	}
-	w.Navigate(parent)
-	return true
-}
-
-func (w *MainWindow) pushHistory(u string) {
-	if w.histIndex >= 0 && w.histIndex < len(w.history)-1 {
-		w.history = w.history[:w.histIndex+1]
-	}
-	w.history = append(w.history, u)
-	w.histIndex = len(w.history) - 1
+	return w.activePane.goUp()
 }
 
 // SaveSettings snapshots current window size, sidebar width, and view preferences
@@ -393,173 +475,11 @@ func (w *MainWindow) SaveSettings() error {
 	return config.SaveTo(w.cfgPath, w.cfg)
 }
 
-func (w *MainWindow) buildPathBar(parent *qtwidgets.QWidget) *qtwidgets.QWidget {
-	bar := qtwidgets.NewQWidget(parent)
-	bar.SetObjectName("pathBar")
-	lay := qtwidgets.NewQHBoxLayout(bar)
-	lay.SetContentsMargins(qtcore.QMargins{Left: 6, Top: 4, Right: 6, Bottom: 4})
-	lay.SetSpacing(0)
-
-	editIcon := toolbarIcon(icons.Edit)
-	defer editIcon.Delete()
-	w.pathBar = pathbar.New(bar, editIcon)
-	lay.AddWidgetFull(w.pathBar.Widget(), 1, 0)
-	return bar
-}
-
-func (w *MainWindow) buildSearchBar(parent *qtwidgets.QWidget) *qtwidgets.QWidget {
-	bar := qtwidgets.NewQWidget(parent)
-	bar.SetObjectName("searchBar")
-	lay := qtwidgets.NewQHBoxLayout(bar)
-	lay.SetContentsMargins(qtcore.QMargins{Left: 6, Top: 4, Right: 6, Bottom: 4})
-	lay.SetSpacing(6)
-
-	w.searchInput = qtwidgets.NewQLineEdit(bar)
-	w.searchInput.SetObjectName("searchInput")
-	w.searchInput.SetPlaceholderText("Search files recursively…")
-	w.searchInput.SetClearButtonEnabled(true)
-	w.searchInput.OnTextChanged(func(text string) {
-		w.onSearchTextChanged(text)
-	})
-	w.searchInput.OverrideKeyPressEvent(func(super func(*qtgui.QKeyEvent), e *qtgui.QKeyEvent) {
-		switch qtcore.Key(e.Key()) {
-		case qtcore.Key_Escape:
-			w.closeSearch()
-			return
-		case qtcore.Key_Down, qtcore.Key_Return, qtcore.Key_Enter:
-			if w.searchActive {
-				w.searchView.FocusFirstItem()
-			} else {
-				w.fileTree.FocusFirstItem()
-			}
-			return
-		}
-		super(e)
-	})
-
-	closeBtn := qtwidgets.NewQToolButton(bar)
-	closeBtn.SetObjectName("searchCloseButton")
-	closeBtn.SetText("×")
-	closeBtn.SetAutoRaise(true)
-	closeBtn.OnClicked(func(bool) { w.closeSearch() })
-
-	lay.AddWidgetFull(w.searchInput, 1, 0)
-	lay.AddWidget(closeBtn)
-	return bar
-}
-
-func (w *MainWindow) toggleSearch() {
-	if w.searchBar.IsVisible() {
-		w.closeSearch()
+func (w *MainWindow) updateSearchStatus(p *filePane) {
+	if p != w.activePane || !w.win.Alive() || !w.statusLeft.Alive() || !p.searchActive {
 		return
 	}
-	w.searchBar.SetVisible(true)
-	w.searchInput.SetFocus()
-	w.searchInput.SelectAll()
-}
-
-func (w *MainWindow) closeSearch() {
-	w.stopRecursiveSearch()
-	if !w.searchBar.IsVisible() {
-		return
-	}
-	w.searchInput.Clear()
-	w.searchBar.SetVisible(false)
-	w.fileTree.Widget().SetFocus()
-}
-
-func (w *MainWindow) onSearchTextChanged(text string) {
-	query := strings.TrimSpace(text)
-	if query == "" {
-		w.stopRecursiveSearch()
-		w.fileTree.SetFilter("")
-		return
-	}
-	if _, ok := bridge.LocalPath(w.loadedURL); ok {
-		w.fileTree.SetFilter("")
-		w.searchActive = true
-		w.rightStack.SetCurrentWidget(w.searchView.Widget())
-		w.cancelSearch()
-		w.searchView.SetResults(nil)
-		w.searchProg = search.Progress{Done: false}
-		w.updateSearchStatus()
-		w.searchTimer.Start()
-		return
-	}
-	// Fallback for non-local KIO locations (e.g. trash:/, sftp://).
-	w.stopRecursiveSearch()
-	w.fileTree.SetFilter(text)
-}
-
-func (w *MainWindow) cancelSearch() {
-	if w.searchTimer != nil && w.searchTimer.Alive() {
-		w.searchTimer.Stop()
-	}
-	w.searchGen++
-	if w.searchCancel != nil {
-		w.searchCancel()
-		w.searchCancel = nil
-	}
-}
-
-func (w *MainWindow) stopRecursiveSearch() {
-	w.cancelSearch()
-	wasActive := w.searchActive
-	w.searchActive = false
-	w.searchProg = search.Progress{}
-	if w.searchView != nil {
-		w.searchView.SetResults(nil)
-	}
-	if w.rightStack != nil && w.fileTree != nil {
-		w.rightStack.SetCurrentWidget(w.fileTree.Widget())
-	}
-	if wasActive && w.fileTree != nil {
-		w.updateStatus(w.fileTree.Status())
-	}
-}
-
-func (w *MainWindow) startRecursiveSearch() {
-	if !w.searchActive || !w.win.Alive() {
-		return
-	}
-	query := strings.TrimSpace(w.searchInput.Text())
-	rootDir, ok := bridge.LocalPath(w.loadedURL)
-	if !ok || query == "" {
-		return
-	}
-
-	w.cancelSearch()
-	gen := w.searchGen
-	ctx, cancel := context.WithCancel(context.Background())
-	w.searchCancel = cancel
-
-	opts := search.Options{
-		RootDir:    rootDir,
-		Query:      query,
-		ShowHidden: w.fileTree.ShowHidden(),
-		MaxDepth:   w.cfg.Search.MaxDepth,
-	}
-
-	go func() {
-		defer cancel()
-		search.Walk(ctx, opts, func(p search.Progress) {
-			qute.Post(func() {
-				if gen != w.searchGen || !w.win.Alive() || !w.searchActive {
-					return
-				}
-				w.searchProg = p
-				w.searchView.SetResults(p.Results)
-				w.updateSearchStatus()
-			})
-		})
-	}()
-}
-
-func (w *MainWindow) updateSearchStatus() {
-	if !w.win.Alive() || !w.statusLeft.Alive() || !w.searchActive {
-		return
-	}
-	w.statusLeft.SetText(w.searchView.statusSummary(w.searchProg, w.cfg.View.SizeFormat))
+	w.statusLeft.SetText(p.searchView.statusSummary(p.searchProg, w.cfg.View.SizeFormat))
 }
 
 func (w *MainWindow) runAction(id string) {
@@ -572,8 +492,10 @@ func (w *MainWindow) runAction(id string) {
 		w.GoUp()
 	case "new":
 		w.promptNewFolder()
+	case "split":
+		w.ToggleSplit()
 	case "search":
-		w.toggleSearch()
+		w.activePane.toggleSearch()
 	case "settings":
 		w.showSettings()
 	case "quit":
@@ -624,24 +546,8 @@ func (w *MainWindow) promptName(title, label string) (string, bool) {
 	return strings.TrimSpace(input.Text()), true
 }
 
-func (w *MainWindow) activeTargetDirURL() string {
-	if w.searchActive {
-		sel := w.searchView.SelectedResults()
-		if len(sel) == 1 {
-			if sel[0].IsDir {
-				return bridge.NormalizeLocationURL(sel[0].URL)
-			}
-			if up := bridge.NormalizeLocationURL(kiocore.UpUrl(sel[0].URL)); up != "" {
-				return up
-			}
-		}
-		return w.loadedURL
-	}
-	return w.fileTree.TargetDirURL()
-}
-
 func (w *MainWindow) promptNewFolder() {
-	targetDir := w.activeTargetDirURL()
+	targetDir := w.activePane.targetDirURL()
 	if targetDir == "" {
 		return
 	}
@@ -652,14 +558,14 @@ func (w *MainWindow) promptNewFolder() {
 	ops.CreateFolder(targetDir, name, func(_ string, errMsg string) {
 		if errMsg != "" {
 			w.showError(errMsg)
-		} else if w.searchActive && w.win.Alive() {
-			w.startRecursiveSearch()
+		} else {
+			w.refreshActiveSearches()
 		}
 	})
 }
 
 func (w *MainWindow) promptNewFile() {
-	targetDir := w.activeTargetDirURL()
+	targetDir := w.activePane.targetDirURL()
 	if targetDir == "" {
 		return
 	}
@@ -670,21 +576,13 @@ func (w *MainWindow) promptNewFile() {
 	ops.CreateEmptyFile(targetDir, name, func(_ string, errMsg string) {
 		if errMsg != "" {
 			w.showError(errMsg)
-		} else if w.searchActive && w.win.Alive() {
-			w.startRecursiveSearch()
+		} else {
+			w.refreshActiveSearches()
 		}
 	})
 }
 
 func (w *MainWindow) wireSignals() {
-	w.pathBar.OnNavigate(func(u string) {
-		w.Navigate(u)
-		w.focusActiveView()
-	})
-	w.pathBar.OnCancel(func() {
-		w.focusActiveView()
-	})
-
 	w.placesMod.OnErrorMessage(func(msg string) {
 		w.showError(msg)
 	})
@@ -696,59 +594,6 @@ func (w *MainWindow) wireSignals() {
 		w.handleDrop(dest, event, placesItemView.Viewport().Ptr())
 	})
 
-	w.fileTree.OnNavigateDir(func(u string) {
-		w.Navigate(u)
-	})
-	w.fileTree.OnRedirect(func(oldURL, newURL string) {
-		w.handleRedirect(oldURL, newURL)
-	})
-	w.fileTree.OnOpenFile(func(item *kiocore.KFileItem) {
-		ops.OpenURL(item.Url(), w.win.Ptr(), w.showError)
-	})
-	w.fileTree.OnStatus(func(st tree.Status) {
-		w.updateStatus(st)
-	})
-	w.fileTree.OnPrefsChange(func() {
-		w.scheduleSave()
-	})
-	w.fileTree.OnRename(func(item *kiocore.KFileItem, newName string) {
-		ops.Rename(item.Url(), newName, w.win.Ptr(), func(_ string, errMsg string) {
-			if errMsg != "" {
-				w.showError(errMsg)
-			}
-		})
-	})
-	w.fileTree.OnContextMenu(func(globalPos qtcore.QPoint, clicked *kiocore.KFileItem) {
-		w.showContextMenu(globalPos, clicked)
-	})
-	w.fileTree.OnDrop(func(dest string, event *qtgui.QDropEvent) {
-		w.handleDrop(dest, event.Ptr(), w.fileTree.Widget().Viewport().Ptr())
-	})
-	w.fileTree.OnEscape(func() {
-		if w.searchBar != nil && w.searchBar.IsVisible() {
-			w.closeSearch()
-		}
-	})
-
-	w.searchView.onActivate = func(r search.Result) {
-		if r.IsDir {
-			w.closeSearch()
-			w.Navigate(r.URL)
-			w.fileTree.Widget().SetFocus()
-			return
-		}
-		ops.OpenURL(r.URL, w.win.Ptr(), w.showError)
-	}
-	w.searchView.onEscape = func() {
-		w.closeSearch()
-	}
-	w.searchView.onSelection = func() {
-		w.updateSearchStatus()
-	}
-	w.searchView.onContextMenu = func(globalPos qtcore.QPoint, clicked *search.Result) {
-		w.showSearchContextMenu(globalPos, clicked)
-	}
-
 	w.splitter.OnSplitterMoved(func(int, int) {
 		w.scheduleSave()
 	})
@@ -759,21 +604,21 @@ func (w *MainWindow) wireSignals() {
 	})
 
 	w.undoDisconnect = ops.OnUndoFinished(func() {
-		if w.searchActive && w.win.Alive() {
-			w.startRecursiveSearch()
-		}
+		w.refreshActiveSearches()
 	})
 
 	w.win.OverrideCloseEvent(func(super func(*qtgui.QCloseEvent), e *qtgui.QCloseEvent) {
-		w.cancelSearch()
+		w.forEachPane(func(p *filePane) {
+			p.cancelSearch()
+		})
 		if w.saveTimer != nil && w.saveTimer.Alive() {
 			w.saveTimer.Stop()
 		}
 		w.disconnectUndo()
 		_ = w.SaveSettings()
-		if w.searchView != nil {
-			w.searchView.Cleanup()
-		}
+		w.forEachPane(func(p *filePane) {
+			p.cleanup()
+		})
 		super(e)
 	})
 }
@@ -784,52 +629,26 @@ func (w *MainWindow) wireShortcuts() {
 		sc.OnActivated(fn)
 		w.shortcuts[id] = sc
 	}
-	bindTree := func(id string, fn func()) {
-		sc := qtgui.NewQShortcut(w.fileTree.Widget())
-		sc.SetContext(qtcore.WidgetShortcut)
-		sc.OnActivated(fn)
-		w.shortcuts[id] = sc
-	}
-	bindSearch := func(id string, fn func()) {
-		sc := qtgui.NewQShortcut(w.searchView.Widget())
-		sc.SetContext(qtcore.WidgetShortcut)
-		sc.OnActivated(fn)
-		w.searchShortcuts[id] = sc
-	}
 	bind("edit_path", func() {
-		w.pathBar.SetEditing(true)
+		w.activePane.pathBar.SetEditing(true)
 	})
 	bind("refresh", w.Refresh)
 	bind("new_file", w.promptNewFile)
+	bind("switch_pane", w.SwitchPane)
 	bind("toggle_hidden", func() {
-		w.fileTree.SetShowHidden(!w.fileTree.ShowHidden())
-		if w.searchActive {
-			w.startRecursiveSearch()
-		}
+		next := !w.activePane.fileTree.ShowHidden()
+		w.forEachPane(func(p *filePane) {
+			p.fileTree.SetShowHidden(next)
+			if p.searchActive {
+				p.startRecursiveSearch()
+			}
+		})
 	})
 	bind("toggle_toolbar", func() {
 		w.cfg.UI.ShowToolbar = !w.cfg.UI.ShowToolbar
 		w.toolbar.SetVisible(w.cfg.UI.ShowToolbar)
 		w.scheduleSave()
 	})
-
-	// File operation shortcuts scoped to the tree/search views so inline rename,
-	// search input, and path edit keep standard text editing shortcuts.
-	bindTree("copy", w.CopySelected)
-	bindTree("cut", w.CutSelected)
-	bindTree("paste", w.Paste)
-	bindTree("trash", w.TrashSelected)
-	bindTree("rename", func() { w.RenameSelected() })
-	bindTree("undo", func() { w.Undo() })
-	bindTree("properties", w.ShowProperties)
-
-	bindSearch("copy", w.CopySelected)
-	bindSearch("cut", w.CutSelected)
-	bindSearch("paste", w.Paste)
-	bindSearch("rename", func() { w.RenameSelected() })
-	bindSearch("trash", w.TrashSelected)
-	bindSearch("undo", func() { w.Undo() })
-	bindSearch("properties", w.ShowProperties)
 
 	w.applyShortcuts()
 }
@@ -845,25 +664,16 @@ func (w *MainWindow) applyShortcuts() {
 		sc.SetKey(ks)
 		ks.Delete()
 	}
-	for id, sc := range w.searchShortcuts {
-		ks := keySequence(w.cfg.Keybindings[id])
-		sc.SetKey(ks)
-		ks.Delete()
-	}
-	if w.pathBar != nil {
-		w.pathBar.SetEditShortcutHint(w.cfg.Keybindings["edit_path"])
-	}
+	w.forEachPane(func(p *filePane) {
+		p.applyShortcuts(w.cfg.Keybindings)
+	})
 }
 
-// Refresh reloads the current directory and refreshes free space.
+// Refresh reloads the open pane(s) and refreshes free space.
 func (w *MainWindow) Refresh() {
-	w.fileTree.Reload()
-	if w.searchActive {
-		w.startRecursiveSearch()
-	}
-	if w.loadedURL != "" {
-		w.refreshFreeSpace(w.loadedURL)
-	}
+	w.forEachPane(func(p *filePane) {
+		p.refresh()
+	})
 }
 
 func (w *MainWindow) handleDrop(destDirURL string, dropEvent unsafe.Pointer, dropWidget unsafe.Pointer) {
@@ -883,33 +693,19 @@ func (w *MainWindow) showError(msg string) {
 	}
 }
 
-func (w *MainWindow) activeSelectedURLs() []string {
-	if w.searchActive {
-		return w.searchView.SelectedURLs()
-	}
-	return w.fileTree.SelectedURLs()
-}
-
-func (w *MainWindow) activeSelectedItems() []*kiocore.KFileItem {
-	if w.searchActive {
-		return w.searchView.SelectedKFileItems()
-	}
-	return w.fileTree.SelectedItems()
-}
-
-// CopySelected copies the selected items to the system clipboard.
+// CopySelected copies the selected items in the focused pane to the system clipboard.
 func (w *MainWindow) CopySelected() {
-	ops.CopyToClipboard(w.activeSelectedURLs(), false)
+	ops.CopyToClipboard(w.activePane.selectedURLs(), false)
 }
 
-// CutSelected cuts the selected items onto the system clipboard.
+// CutSelected cuts the selected items in the focused pane onto the system clipboard.
 func (w *MainWindow) CutSelected() {
-	ops.CopyToClipboard(w.activeSelectedURLs(), true)
+	ops.CopyToClipboard(w.activePane.selectedURLs(), true)
 }
 
-// Paste pastes clipboard contents into the active target directory.
+// Paste pastes clipboard contents into the focused pane's active target directory.
 func (w *MainWindow) Paste() {
-	w.PasteInto(w.activeTargetDirURL())
+	w.PasteInto(w.activePane.targetDirURL())
 }
 
 // PasteInto pastes clipboard contents into destDirURL.
@@ -917,15 +713,16 @@ func (w *MainWindow) PasteInto(destDirURL string) {
 	ops.Paste(destDirURL, w.win.Ptr(), func(errMsg string) {
 		if errMsg != "" {
 			w.showError(errMsg)
-		} else if w.searchActive && w.win.Alive() {
-			w.startRecursiveSearch()
+		} else {
+			w.refreshActiveSearches()
 		}
 	})
 }
 
-// TrashSelected moves the selected items to the desktop trash via DeleteOrTrashJob.
+// TrashSelected moves the focused pane's selected items to the desktop trash
+// via DeleteOrTrashJob.
 func (w *MainWindow) TrashSelected() {
-	w.trashURLs(w.activeSelectedURLs())
+	w.trashURLs(w.activePane.selectedURLs())
 }
 
 func (w *MainWindow) trashURLs(urls []string) {
@@ -935,23 +732,25 @@ func (w *MainWindow) trashURLs(urls []string) {
 	ops.Trash(urls, w.win.Ptr(), kiocore.AskUserActionInterfaceDefaultConfirmation, func(errMsg string) {
 		if errMsg != "" {
 			w.showError(errMsg)
-		} else if w.searchActive && w.win.Alive() {
-			w.startRecursiveSearch()
+		} else {
+			w.refreshActiveSearches()
 		}
 	})
 }
 
-// RenameSelected opens inline rename when a single item is selected in the file
-// tree, or opens the Batch Rename dialog when multiple items are selected.
+// RenameSelected opens inline rename when a single item is selected in the
+// focused pane's file tree, or opens the Batch Rename dialog when multiple
+// items are selected.
 func (w *MainWindow) RenameSelected() bool {
-	items := w.activeSelectedItems()
+	p := w.activePane
+	items := p.selectedItems()
 	if len(items) > 1 {
 		return w.showBatchRename(items)
 	}
-	if w.searchActive {
+	if p.searchActive {
 		return false
 	}
-	return w.fileTree.StartRename()
+	return p.fileTree.StartRename()
 }
 
 // Undo undoes the most recent recorded KIO file operation via FileUndoManager.
@@ -959,71 +758,25 @@ func (w *MainWindow) Undo() bool {
 	return ops.Undo()
 }
 
-// ShowProperties opens KPropertiesDialog for the selected items (or current directory).
+// ShowProperties opens KPropertiesDialog for the focused pane's selected items
+// (or its current directory).
 func (w *MainWindow) ShowProperties() {
-	ops.ShowProperties(w.activeSelectedItems(), w.loadedURL, w.win.Ptr())
-}
-
-func (w *MainWindow) handleRedirect(oldURL, newURL string) {
-	if !w.win.Alive() {
-		return
-	}
-	newURL = bridge.NormalizeLocationURL(newURL)
-	if newURL == "" || bridge.IsExcludedScheme(newURL) || newURL == w.loadedURL {
-		return
-	}
-	if oldURL != "" && bridge.NormalizeLocationURL(oldURL) != w.loadedURL {
-		return
-	}
-	prevURL := w.loadedURL
-	w.loadedURL = newURL
-	if w.histIndex >= 0 && w.histIndex < len(w.history) {
-		if w.histIndex > 0 && w.history[w.histIndex-1] == newURL {
-			w.history = append(w.history[:w.histIndex], w.history[w.histIndex+1:]...)
-			w.histIndex--
-		} else {
-			w.history[w.histIndex] = newURL
-		}
-	}
-	w.win.SetWindowTitle(windowTitle(newURL))
-	w.pathBar.SetURL(newURL)
-	if !isSameSchemeOpaqueRedirect(prevURL, newURL) {
-		w.placesView.SetUrl(newURL)
-	}
-	w.updateNavButtons()
-	w.refreshFreeSpace(newURL)
-}
-
-func (w *MainWindow) loadLocation(u string) {
-	if !w.win.Alive() {
-		return
-	}
-	u = bridge.NormalizeLocationURL(u)
-	w.loadedURL = u
-	w.win.SetWindowTitle(windowTitle(u))
-	w.pathBar.SetURL(u)
-	w.stopRecursiveSearch()
-	if w.searchBar != nil && w.searchBar.IsVisible() {
-		prev := w.searchInput.BlockSignals(true)
-		w.searchInput.Clear()
-		w.searchInput.BlockSignals(prev)
-		w.searchBar.SetVisible(false)
-		w.fileTree.SetFilter("")
-	}
-	w.fileTree.OpenURL(u)
-	w.placesView.SetUrl(u)
-	w.updateNavButtons()
-	w.refreshFreeSpace(u)
+	p := w.activePane
+	ops.ShowProperties(p.selectedItems(), p.loadedURL, w.win.Ptr())
 }
 
 func (w *MainWindow) updateNavButtons() {
-	w.acts["back"].SetEnabled(w.histIndex > 0)
-	w.acts["forward"].SetEnabled(w.histIndex+1 < len(w.history))
-	w.acts["up"].SetEnabled(hasParentURL(w.loadedURL))
+	p := w.activePane
+	if p == nil {
+		return
+	}
+	w.acts["back"].SetEnabled(p.histIndex > 0)
+	w.acts["forward"].SetEnabled(p.histIndex+1 < len(p.history))
+	w.acts["up"].SetEnabled(hasParentURL(p.loadedURL))
 }
 
-func (w *MainWindow) updateStatus(st tree.Status) {
-	if !w.win.Alive() || !w.statusLeft.Alive() || w.searchActive {
+func (w *MainWindow) updateStatus(p *filePane, st tree.Status) {
+	if p != w.activePane || !w.win.Alive() || !w.statusLeft.Alive() || p.searchActive {
 		return
 	}
 	if st.SelectedCount == 1 && st.SelectedName != "" {
@@ -1040,49 +793,27 @@ func (w *MainWindow) updateStatus(st tree.Status) {
 	w.statusLeft.SetText(b.String())
 }
 
-func (w *MainWindow) refreshFreeSpace(u string) {
-	w.freeSpaceID++
-	gen := w.freeSpaceID
-	w.hasFreeSpace = false
-	if w.statusRight.Alive() {
-		w.statusRight.SetText("")
-	}
-	ops.QueryFreeSpace(u, func(avail, _ uint64, ok bool) {
-		if gen != w.freeSpaceID || !w.win.Alive() {
-			return
-		}
-		if !ok {
-			w.hasFreeSpace = false
-			if w.statusRight.Alive() {
-				w.statusRight.SetText("")
-			}
-			return
-		}
-		w.freeSpaceAvail = avail
-		w.hasFreeSpace = true
-		w.updateFreeSpaceLabel()
-	})
-}
-
-func (w *MainWindow) updateFreeSpaceLabel() {
-	if !w.win.Alive() || !w.statusRight.Alive() {
+func (w *MainWindow) updateFreeSpaceLabel(p *filePane) {
+	if p != w.activePane || !w.win.Alive() || !w.statusRight.Alive() {
 		return
 	}
-	if !w.hasFreeSpace {
+	if !p.hasFreeSpace {
 		w.statusRight.SetText("")
 		return
 	}
-	w.statusRight.SetText(config.FormatSize(w.freeSpaceAvail, w.cfg.View.SizeFormat) + " free")
+	w.statusRight.SetText(config.FormatSize(p.freeSpaceAvail, w.cfg.View.SizeFormat) + " free")
 }
 
 func (w *MainWindow) applyTheme() {
 	applyTheme(w.cfg.UI.Theme)
-	if w.pathBar != nil {
-		w.pathBar.RefreshPalette()
-	}
-	if w.searchView != nil {
-		w.searchView.ClearIconCache()
-	}
+	w.forEachPane(func(p *filePane) {
+		if p.pathBar != nil {
+			p.pathBar.RefreshPalette()
+		}
+		if p.searchView != nil {
+			p.searchView.ClearIconCache()
+		}
+	})
 	if w.win.Alive() {
 		w.win.Update()
 	}
@@ -1105,7 +836,7 @@ func (w *MainWindow) captureSettings() {
 	if sizes := w.splitter.Sizes(); len(sizes) > 0 && sizes[0] >= config.MinSidebarWidth {
 		w.cfg.Window.SidebarWidth = sizes[0]
 	}
-	w.fileTree.CapturePrefs(&w.cfg.View)
+	w.leftPane.fileTree.CapturePrefs(&w.cfg.View)
 }
 
 // windowTitle returns the title for the main window at rawURL: the current

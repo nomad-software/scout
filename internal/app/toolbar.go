@@ -63,6 +63,7 @@ var toolbarActionSpecs = []toolbarActionSpec{
 	{id: "forward", label: "Forward", icon: icons.Forward},
 	{id: "up", label: "Up", icon: icons.Up},
 	{id: "new", label: "New", icon: icons.New},
+	{id: "split", label: "Split", icon: icons.Split},
 	{id: "search", label: "Search", icon: icons.Search},
 	{id: "settings", label: "Settings", icon: icons.Settings},
 	{id: "quit", label: "Close", icon: icons.Quit},
@@ -91,6 +92,8 @@ var shortcutSpecs = []shortcutSpec{
 	{id: "undo", label: "Undo"},
 	{id: "properties", label: "Properties"},
 	{id: "search", label: "Search"},
+	{id: "split", label: "Split View"},
+	{id: "switch_pane", label: "Switch Pane"},
 	{id: "toggle_hidden", label: "Show Hidden Files"},
 	{id: "toggle_toolbar", label: "Show Toolbar"},
 	{id: "settings", label: "Settings"},
@@ -105,6 +108,7 @@ func keySequence(text string) *qtgui.QKeySequence {
 var toolbarLayout = []string{
 	"back", "forward", "up", "",
 	"new", "",
+	"split", "",
 	"search", "",
 	"settings", "",
 	"quit",
@@ -114,6 +118,9 @@ func (w *MainWindow) makeActions() {
 	for _, spec := range toolbarActionSpecs {
 		act := qtgui.NewQActionWithText(spec.label, w.win)
 		act.SetIconText(spec.label)
+		if spec.id == "split" {
+			act.SetCheckable(true)
+		}
 		ic := toolbarIcon(spec.icon)
 		act.SetIcon(ic)
 		ic.Delete()

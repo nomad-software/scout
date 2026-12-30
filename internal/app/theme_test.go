@@ -151,7 +151,7 @@ func TestThemeSwitchingAndSettingsTab(t *testing.T) {
 			t.Errorf("dark window colour = %s, want %s", got, darkColours.roles[qtgui.QPaletteWindow])
 		}
 		// Verify PathBar updated its breadcrumb background to Dark AlternateBase.
-		pbPal := w.pathBar.Widget().Palette()
+		pbPal := w.activePane.pathBar.Widget().Palette()
 		gotPB := pbPal.Color(qtgui.QPaletteBase).Name()
 		pbPal.Delete()
 		if gotPB != darkColours.roles[qtgui.QPaletteAlternateBase] {
@@ -182,7 +182,7 @@ func TestThemeSwitchingAndSettingsTab(t *testing.T) {
 		if got := appWindowColour(); got != lightColours.roles[qtgui.QPaletteWindow] {
 			t.Errorf("light window colour = %s, want %s", got, lightColours.roles[qtgui.QPaletteWindow])
 		}
-		pbPal = w.pathBar.Widget().Palette()
+		pbPal = w.activePane.pathBar.Widget().Palette()
 		gotPB = pbPal.Color(qtgui.QPaletteBase).Name()
 		pbPal.Delete()
 		if gotPB != lightColours.roles[qtgui.QPaletteAlternateBase] {

@@ -319,9 +319,7 @@ func (w *MainWindow) showBatchRename(items []*kiocore.KFileItem) bool {
 		if errMsg != "" {
 			w.showError(errMsg)
 		}
-		if w.searchActive && w.win.Alive() {
-			w.startRecursiveSearch()
-		}
+		w.refreshActiveSearches()
 	})
 	return true
 }

@@ -199,7 +199,7 @@ func TestToolbarAndPathBarLayout(t *testing.T) {
 		if w.toolbar.ToolButtonStyle() != qtcore.ToolButtonTextUnderIcon {
 			t.Errorf("toolbar style = %v, want ToolButtonTextUnderIcon", w.toolbar.ToolButtonStyle())
 		}
-		for _, id := range []string{"back", "forward", "up", "new", "search", "settings", "quit"} {
+		for _, id := range []string{"back", "forward", "up", "new", "split", "search", "settings", "quit"} {
 			if w.acts[id] == nil {
 				t.Errorf("missing toolbar action %q", id)
 			}
@@ -220,27 +220,27 @@ func TestToolbarAndPathBarLayout(t *testing.T) {
 		// Verify custom path bar shows full path in breadcrumbs, Edit button is always visible,
 		// draws a native input border slightly taller than a bare QLineEdit, and clicking Edit
 		// toggles text-only mode (never hiding the Edit button).
-		if w.pathBar.IsEditing() {
+		if w.activePane.pathBar.IsEditing() {
 			t.Errorf("path bar should start in breadcrumb mode")
 		}
-		if !w.pathBar.EditButton().IsVisible() {
+		if !w.activePane.pathBar.EditButton().IsVisible() {
 			t.Errorf("path bar Edit button should always be visible in breadcrumb mode")
 		}
-		if btn := w.pathBar.EditButton(); btn.Width() != btn.Height() {
+		if btn := w.activePane.pathBar.EditButton(); btn.Width() != btn.Height() {
 			t.Errorf("path bar Edit button size = %dx%d, want square", btn.Width(), btn.Height())
 		}
 
 		probe := qtwidgets.NewQLineEdit(nil)
 		nativeH := probe.SizeHint().Height
 		probe.Delete()
-		pbWidget := w.pathBar.Widget()
+		pbWidget := w.activePane.pathBar.Widget()
 		if gotH := pbWidget.Height(); gotH <= nativeH {
 			t.Errorf("path bar height = %d, want > native QLineEdit height %d", gotH, nativeH)
 		}
 		// Path bar sits above the file tree, not above the Places sidebar.
 		placesW := bridge.Widget(w.placesView.Ptr())
 		pbPos := pbWidget.MapTo(w.QMainWindow(), qtcore.QPoint{})
-		treePos := w.fileTree.Widget().MapTo(w.QMainWindow(), qtcore.QPoint{})
+		treePos := w.activePane.fileTree.Widget().MapTo(w.QMainWindow(), qtcore.QPoint{})
 		if pbPos.X < placesW.Width() {
 			t.Errorf("path bar X = %d, want >= places sidebar width %d", pbPos.X, placesW.Width())
 		}
@@ -271,8 +271,8 @@ func TestToolbarAndPathBarLayout(t *testing.T) {
 		}
 
 		w.QMainWindow().ActivateWindow()
-		qutetest.Click(w.pathBar.EditButton())
-		if !w.pathBar.IsEditing() {
+		qutetest.Click(w.activePane.pathBar.EditButton())
+		if !w.activePane.pathBar.IsEditing() {
 			t.Errorf("clicking Edit button should switch path bar to text mode")
 		}
 		if shot := os.Getenv("SCOUT_EDIT_SCREENSHOT"); shot != "" {
@@ -293,15 +293,15 @@ func TestToolbarAndPathBarLayout(t *testing.T) {
 					edgeR>>8, edgeG>>8, edgeB>>8, bgR>>8, bgG>>8, bgB>>8)
 			}
 		}
-		if !w.pathBar.EditButton().IsVisible() {
+		if !w.activePane.pathBar.EditButton().IsVisible() {
 			t.Errorf("path bar Edit button should stay visible in text edit mode")
 		}
-		if got := w.pathBar.LineEdit().Text(); got != root {
+		if got := w.activePane.pathBar.LineEdit().Text(); got != root {
 			t.Errorf("path LineEdit text = %q, want %q", got, root)
 		}
 		w.QMainWindow().ActivateWindow()
-		qutetest.Click(w.pathBar.EditButton())
-		if w.pathBar.IsEditing() {
+		qutetest.Click(w.activePane.pathBar.EditButton())
+		if w.activePane.pathBar.IsEditing() {
 			t.Errorf("clicking Edit button again should return to breadcrumb mode")
 		}
 	})
@@ -483,16 +483,16 @@ func TestSearchBarAndSettingsDialog(t *testing.T) {
 
 		// Search button toggles the inline search bar and finds matching files recursively.
 		w.runAction("search")
-		if !w.searchBar.IsVisible() {
+		if !w.activePane.searchBar.IsVisible() {
 			t.Errorf("search bar should be visible after search action")
 		}
-		w.searchInput.SetText("readme")
-		if !waitUntil(func() bool { return w.searchActive && w.searchProg.Done && w.searchView.RowCount() == 1 }, 2*time.Second) {
-			t.Errorf("expected 1 search result for 'readme', got active=%v done=%v rows=%d", w.searchActive, w.searchProg.Done, w.searchView.RowCount())
+		w.activePane.searchInput.SetText("readme")
+		if !waitUntil(func() bool { return w.activePane.searchActive && w.activePane.searchProg.Done && w.activePane.searchView.RowCount() == 1 }, 2*time.Second) {
+			t.Errorf("expected 1 search result for 'readme', got active=%v done=%v rows=%d", w.activePane.searchActive, w.activePane.searchProg.Done, w.activePane.searchView.RowCount())
 		}
-		w.closeSearch()
-		if !waitUntil(func() bool { return !w.searchActive && w.Tree().RowCount() == 3 }, 2*time.Second) {
-			t.Errorf("expected file tree with 3 rows after closing search, got active=%v rows=%d", w.searchActive, w.Tree().RowCount())
+		w.activePane.closeSearch()
+		if !waitUntil(func() bool { return !w.activePane.searchActive && w.Tree().RowCount() == 3 }, 2*time.Second) {
+			t.Errorf("expected file tree with 3 rows after closing search, got active=%v rows=%d", w.activePane.searchActive, w.Tree().RowCount())
 		}
 
 		// Settings dialog toggles hidden files, folder sizes, and custom 12h date format, and persists to JSON.
@@ -714,7 +714,7 @@ func TestSizeFormatSettingUpdatesViewAndStatus(t *testing.T) {
 
 		s := w.newSettingsDialog()
 		defer s.dlg.Delete()
-		hasFree := waitUntil(func() bool { return w.hasFreeSpace }, 2*time.Second)
+		hasFree := waitUntil(func() bool { return w.activePane.hasFreeSpace }, 2*time.Second)
 		for _, tc := range cases {
 			s.sizeFormat.SetCurrentIndex(tc.idx)
 			if !s.apply() {
@@ -728,7 +728,7 @@ func TestSizeFormatSettingUpdatesViewAndStatus(t *testing.T) {
 				t.Errorf("statusLeft for %q = %q, want %q", tc.format, got, "2 items — 2 selected ("+tc.wantCol+")")
 			}
 			if hasFree {
-				wantFree := config.FormatSize(w.freeSpaceAvail, tc.format) + " free"
+				wantFree := config.FormatSize(w.activePane.freeSpaceAvail, tc.format) + " free"
 				if got := w.statusRight.Text(); got != wantFree {
 					t.Errorf("statusRight for %q = %q, want %q", tc.format, got, wantFree)
 				}
@@ -1171,7 +1171,7 @@ func TestScreenshot(t *testing.T) {
 				break
 			}
 		}
-		waitUntil(func() bool { return w.hasFreeSpace }, 2*time.Second)
+		waitUntil(func() bool { return w.activePane.hasFreeSpace }, 2*time.Second)
 		qutetest.Wait(80)
 
 		if err := qute.SaveScreenshot(w.QMainWindow(), shotPath); err != nil {
@@ -1291,7 +1291,7 @@ func TestSettingsActionsTabButtonsAndAtomicApply(t *testing.T) {
 
 		// Preserving extra unmanaged columns ("type") across Settings apply.
 		w.cfg.View.Columns = []string{"name", "type", "size", "modified", "permissions"}
-		w.fileTree.ApplyViewPrefs(w.cfg.View)
+		w.activePane.fileTree.ApplyViewPrefs(w.cfg.View)
 		s2 := w.newSettingsDialog()
 		defer s2.dlg.Delete()
 		if !s2.apply() {
@@ -1358,24 +1358,24 @@ func TestWindowHistoryCorruptedConfigAndDoubleDelete(t *testing.T) {
 		// Navigating while search bar is open hides the search bar;
 		// navigating to the same URL while in search mode closes search.
 		w.Navigate(root)
-		w.toggleSearch()
-		w.searchInput.SetText("readme")
-		if !waitUntil(func() bool { return w.searchActive && w.searchView.RowCount() == 1 }, 5*time.Second) {
-			t.Fatalf("search did not activate (active=%v rows=%d)", w.searchActive, w.searchView.RowCount())
+		w.activePane.toggleSearch()
+		w.activePane.searchInput.SetText("readme")
+		if !waitUntil(func() bool { return w.activePane.searchActive && w.activePane.searchView.RowCount() == 1 }, 5*time.Second) {
+			t.Fatalf("search did not activate (active=%v rows=%d)", w.activePane.searchActive, w.activePane.searchView.RowCount())
 		}
 		w.Navigate(root)
-		if w.searchActive || w.searchBar.IsVisible() {
+		if w.activePane.searchActive || w.activePane.searchBar.IsVisible() {
 			t.Errorf("Navigate(currentURL) while searching should close search (active=%v visible=%v)",
-				w.searchActive, w.searchBar.IsVisible())
+				w.activePane.searchActive, w.activePane.searchBar.IsVisible())
 		}
 
-		w.toggleSearch()
-		w.searchInput.SetText("readme")
+		w.activePane.toggleSearch()
+		w.activePane.searchInput.SetText("readme")
 		qutetest.Wait(20)
 		w.Navigate(alpha)
-		if w.searchActive || w.searchBar.IsVisible() {
+		if w.activePane.searchActive || w.activePane.searchBar.IsVisible() {
 			t.Errorf("Navigate(otherURL) while searching should close & hide search bar (active=%v visible=%v)",
-				w.searchActive, w.searchBar.IsVisible())
+				w.activePane.searchActive, w.activePane.searchBar.IsVisible())
 		}
 
 		// Calling Delete() twice must be idempotent and never panic on dead timers.
@@ -1406,17 +1406,17 @@ func TestWindowExternalDeviceRedirectionAndPlacesErrors(t *testing.T) {
 		w.Show()
 
 		udi := "mtp:udi=/org/kde/solid/udev/sys/devices/pci0000:00/0000:00:14.0/usb1/1-1"
-		w.pushHistory(udi)
-		w.loadedURL = udi
+		w.activePane.pushHistory(udi)
+		w.activePane.loadedURL = udi
 		w.win.SetWindowTitle(windowTitle(udi))
-		w.pathBar.SetURL(udi)
+		w.activePane.pathBar.SetURL(udi)
 		w.updateNavButtons()
 		if w.acts["up"].IsEnabled() {
 			t.Errorf("Up action should be disabled for opaque UDI URL before redirect")
 		}
 
 		// Simulate kio_mtp redirecting the Solid UDI URL to the device's friendly MTP path.
-		w.handleRedirect(udi, "mtp:/Pixel 8/")
+		w.activePane.handleRedirect(udi, "mtp:/Pixel 8/")
 		if w.CurrentURL() != "mtp:/Pixel%208" {
 			t.Errorf("CurrentURL after redirect = %q, want mtp:/Pixel%%208", w.CurrentURL())
 		}
@@ -1426,16 +1426,16 @@ func TestWindowExternalDeviceRedirectionAndPlacesErrors(t *testing.T) {
 		if !w.acts["up"].IsEnabled() {
 			t.Errorf("Up action should be enabled after redirect to mtp:/Pixel%%208")
 		}
-		if len(w.history) != 2 || w.history[w.histIndex] != "mtp:/Pixel%208" {
-			t.Errorf("history after redirect = %v (idx=%d)", w.history, w.histIndex)
+		if len(w.activePane.history) != 2 || w.activePane.history[w.activePane.histIndex] != "mtp:/Pixel%208" {
+			t.Errorf("history after redirect = %v (idx=%d)", w.activePane.history, w.activePane.histIndex)
 		}
 
 		// Re-activating the same MTP UDI while already on mtp:/Pixel%208 collapses the duplicate history entry.
-		w.pushHistory(udi)
-		w.loadedURL = udi
-		w.handleRedirect(udi, "mtp:/Pixel 8/")
-		if len(w.history) != 2 || w.histIndex != 1 {
-			t.Errorf("duplicate redirect history not collapsed: history=%v idx=%d", w.history, w.histIndex)
+		w.activePane.pushHistory(udi)
+		w.activePane.loadedURL = udi
+		w.activePane.handleRedirect(udi, "mtp:/Pixel 8/")
+		if len(w.activePane.history) != 2 || w.activePane.histIndex != 1 {
+			t.Errorf("duplicate redirect history not collapsed: history=%v idx=%d", w.activePane.history, w.activePane.histIndex)
 		}
 
 		// Places model mount/unmount errors surface in the status bar.
@@ -1579,22 +1579,22 @@ func TestStatusBarSingleAndMultipleSelection(t *testing.T) {
 
 		// Search results view follows the same single vs multiple selection rule.
 		w.runAction("search")
-		w.searchInput.SetText(".txt")
-		if !waitUntil(func() bool { return w.searchActive && w.searchProg.Done && w.searchView.RowCount() == 4 }, 3*time.Second) {
+		w.activePane.searchInput.SetText(".txt")
+		if !waitUntil(func() bool { return w.activePane.searchActive && w.activePane.searchProg.Done && w.activePane.searchView.RowCount() == 4 }, 3*time.Second) {
 			t.Fatalf("expected 4 .txt search results, got active=%v done=%v rows=%d",
-				w.searchActive, w.searchProg.Done, w.searchView.RowCount())
+				w.activePane.searchActive, w.activePane.searchProg.Done, w.activePane.searchView.RowCount())
 		}
 		if got := w.statusLeft.Text(); got != "4 matches" {
 			t.Errorf("search no-selection statusLeft = %q, want %q", got, "4 matches")
 		}
 
-		sv := w.searchView.Widget()
+		sv := w.activePane.searchView.Widget()
 		sSel := sv.SelectionModel()
 		sMod := sv.Model()
 
 		findSearchRow := func(name string) int {
-			for r := 0; r < w.searchView.RowCount(); r++ {
-				if res, ok := w.searchView.ResultAt(r); ok && res.Name == name {
+			for r := 0; r < w.activePane.searchView.RowCount(); r++ {
+				if res, ok := w.activePane.searchView.ResultAt(r); ok && res.Name == name {
 					return r
 				}
 			}
@@ -1617,9 +1617,9 @@ func TestStatusBarSingleAndMultipleSelection(t *testing.T) {
 		}
 
 		// Search single-folder selection shows the folder name without a size suffix.
-		w.searchInput.SetText("beta")
-		if !waitUntil(func() bool { return w.searchActive && w.searchProg.Done && w.searchView.RowCount() == 1 }, 3*time.Second) {
-			t.Fatalf("expected 1 search result for beta, got %d", w.searchView.RowCount())
+		w.activePane.searchInput.SetText("beta")
+		if !waitUntil(func() bool { return w.activePane.searchActive && w.activePane.searchProg.Done && w.activePane.searchView.RowCount() == 1 }, 3*time.Second) {
+			t.Fatalf("expected 1 search result for beta, got %d", w.activePane.searchView.RowCount())
 		}
 		sSel.Select(sMod.Index(0, 0), qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
 		qutetest.Wait(20)

@@ -85,6 +85,8 @@ var DefaultKeybindings = map[string]string{
 	"undo":           "Ctrl+Z",
 	"properties":     "Alt+Return",
 	"search":         "Ctrl+F",
+	"split":          "Ctrl+S",
+	"switch_pane":    "F6",
 	"toggle_hidden":  "Ctrl+H",
 	"toggle_toolbar": "Ctrl+T",
 	"settings":       "Ctrl+,",
