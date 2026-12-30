@@ -371,6 +371,23 @@ func TestTrashConfirmationAndUndo(t *testing.T) {
 			return err == nil && undone > beforeUndo
 		}, 5*time.Second) {
 			t.Errorf("Undo did not restore trashed file %s (undone=%d)", victim, undone)
+			return
+		}
+
+		// Also cover MainWindow.TrashSelected (empty selection no-op + trashing selected file).
+		w.Tree().Widget().ClearSelection()
+		w.TrashSelected()
+		if !waitUntil(func() bool { return selectRowByName(w, "trashme.txt") }, 5*time.Second) {
+			t.Errorf("restored trashme.txt not listed")
+			return
+		}
+		clickModalButton(true)
+		w.TrashSelected()
+		if !waitUntil(func() bool {
+			_, err := os.Stat(victim)
+			return os.IsNotExist(err)
+		}, 5*time.Second) {
+			t.Errorf("TrashSelected did not move %s to trash", victim)
 		}
 	})
 }

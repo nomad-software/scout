@@ -319,32 +319,7 @@ func (w *MainWindow) SetSplit(enabled bool) {
 			w.syncSplitAction(true)
 			return
 		}
-		// Copy live view preferences from the primary pane so the second pane
-		// inherits hidden-file visibility, column settings, and sorting.
-		w.leftPane.fileTree.CapturePrefs(&w.cfg.View)
-
-		rp := w.newFilePane(w.paneSplitter, "rightPane")
-		w.rightPane = rp
-		w.paneSplitter.AddWidget(rp.container)
-		w.paneSplitter.SetStretchFactor(0, 1)
-		w.paneSplitter.SetStretchFactor(1, 1)
-		rp.applyShortcuts(w.cfg.Keybindings)
-
-		total := w.paneSplitter.Width()
-		if total <= 0 {
-			total = w.win.Width() - w.cfg.Window.SidebarWidth
-		}
-		if total > 0 {
-			half := total / 2
-			w.paneSplitter.SetSizes([]int{half, total - half})
-		}
-
-		startURL := w.leftPane.loadedURL
-		rp.history = []string{startURL}
-		rp.histIndex = 0
-		rp.loadLocation(startURL)
-
-		w.syncSplitAction(true)
+		rp := w.openRightPane(w.leftPane.loadedURL, 0)
 		w.setActivePane(rp)
 		rp.focusActiveView()
 		return
@@ -363,6 +338,45 @@ func (w *MainWindow) SetSplit(enabled bool) {
 	w.updatePaneHighlights()
 	w.syncActivePaneUI()
 	w.leftPane.focusActiveView()
+}
+
+// openRightPane creates and attaches the secondary split pane loaded directly
+// at startURL with clean initial history. When totalWidth <= 0, the current
+// paneSplitter width is used.
+func (w *MainWindow) openRightPane(startURL string, totalWidth int) *filePane {
+	// Copy live view preferences from the primary pane so the second pane
+	// inherits hidden-file visibility, column settings, and sorting.
+	w.leftPane.fileTree.CapturePrefs(&w.cfg.View)
+
+	rp := w.newFilePane(w.paneSplitter, "rightPane")
+	w.rightPane = rp
+	w.paneSplitter.AddWidget(rp.container)
+	w.paneSplitter.SetStretchFactor(0, 1)
+	w.paneSplitter.SetStretchFactor(1, 1)
+	rp.applyShortcuts(w.cfg.Keybindings)
+
+	total := totalWidth
+	if total <= 0 {
+		total = w.paneSplitter.Width()
+	}
+	if total <= 0 {
+		total = w.win.Width() - w.cfg.Window.SidebarWidth
+	}
+	if total > 0 {
+		half := total / 2
+		w.paneSplitter.SetSizes([]int{half, total - half})
+	}
+
+	normURL := bridge.NormalizeLocationURL(startURL)
+	if normURL == "" || bridge.IsExcludedScheme(normURL) {
+		normURL = w.leftPane.loadedURL
+	}
+	rp.history = []string{normURL}
+	rp.histIndex = 0
+	rp.loadLocation(normURL)
+
+	w.syncSplitAction(true)
+	return rp
 }
 
 func (w *MainWindow) syncSplitAction(checked bool) {
@@ -506,14 +520,16 @@ func (w *MainWindow) runAction(id string) {
 	}
 }
 
-func (w *MainWindow) promptName(title, label string) (string, bool) {
-	dlg := qtwidgets.NewQDialog(w.win)
+func promptTextDialog(parent qtwidgets.QWidgetLike, objectName, title, label, placeholder string, valid func(string) bool) (string, bool) {
+	dlg := qtwidgets.NewQDialog(parent)
 	defer func() {
 		if dlg.Alive() {
 			dlg.DeleteLater()
 		}
-		w.focusActiveView()
 	}()
+	if objectName != "" {
+		dlg.SetObjectName(objectName)
+	}
 	dlg.SetWindowTitle(title)
 	dlg.SetMinimumWidth(420)
 
@@ -525,6 +541,12 @@ func (w *MainWindow) promptName(title, label string) (string, bool) {
 	lay.AddWidget(lbl)
 
 	input := qtwidgets.NewQLineEdit(dlg)
+	if objectName != "" {
+		input.SetObjectName(objectName + "Input")
+	}
+	if placeholder != "" {
+		input.SetPlaceholderText(placeholder)
+	}
 	lay.AddWidget(input)
 
 	buttons := qtwidgets.NewQDialogButtonBoxWithStandardButton(
@@ -534,10 +556,10 @@ func (w *MainWindow) promptName(title, label string) (string, bool) {
 	okBtn := buttons.Button(qtwidgets.QDialogButtonBoxOk)
 	okBtn.SetEnabled(false)
 	input.OnTextChanged(func(text string) {
-		okBtn.SetEnabled(ops.IsValidFileName(strings.TrimSpace(text)))
+		okBtn.SetEnabled(valid(strings.TrimSpace(text)))
 	})
 	buttons.OnAccepted(func() { dlg.Accept() })
-	buttons.OnRejected(func() { dlg.Reject() })
+	buttons.OnRejected(dlg.Reject)
 	lay.AddWidget(buttons)
 
 	dlg.Resize(420, dlg.SizeHint().Height)
@@ -547,6 +569,11 @@ func (w *MainWindow) promptName(title, label string) (string, bool) {
 		return "", false
 	}
 	return strings.TrimSpace(input.Text()), true
+}
+
+func (w *MainWindow) promptName(title, label string) (string, bool) {
+	defer w.focusActiveView()
+	return promptTextDialog(w.win, "", title, label, "", ops.IsValidFileName)
 }
 
 func (w *MainWindow) promptNewFolder() {

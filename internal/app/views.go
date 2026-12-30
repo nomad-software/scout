@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtwidgets"
 	"github.com/nomad-software/scout/internal/config"
 )
@@ -48,48 +47,9 @@ func upsertSavedView(views []config.SavedView, v config.SavedView) ([]config.Sav
 }
 
 func promptViewName(parent qtwidgets.QWidgetLike) (string, bool) {
-	dlg := qtwidgets.NewQDialog(parent)
-	defer func() {
-		if dlg.Alive() {
-			dlg.DeleteLater()
-		}
-	}()
-	dlg.SetObjectName("saveViewDialog")
-	dlg.SetWindowTitle("Save View")
-	dlg.SetMinimumWidth(420)
-
-	lay := qtwidgets.NewQVBoxLayout(dlg)
-	lay.SetContentsMargins(qtcore.QMargins{Left: 14, Top: 14, Right: 14, Bottom: 14})
-	lay.SetSpacing(10)
-
-	lbl := qtwidgets.NewQLabelWithText("View name:", dlg)
-	lay.AddWidget(lbl)
-
-	input := qtwidgets.NewQLineEdit(dlg)
-	input.SetObjectName("saveViewName")
-	input.SetPlaceholderText("e.g. Downloads & Backup")
-	lay.AddWidget(input)
-
-	buttons := qtwidgets.NewQDialogButtonBoxWithStandardButton(
-		qtwidgets.QDialogButtonBoxOk|qtwidgets.QDialogButtonBoxCancel,
-		dlg,
-	)
-	okBtn := buttons.Button(qtwidgets.QDialogButtonBoxOk)
-	okBtn.SetEnabled(false)
-	input.OnTextChanged(func(text string) {
-		okBtn.SetEnabled(strings.TrimSpace(text) != "")
+	return promptTextDialog(parent, "saveViewDialog", "Save View", "View name:", "e.g. Downloads & Backup", func(s string) bool {
+		return s != ""
 	})
-	buttons.OnAccepted(func() { dlg.Accept() })
-	buttons.OnRejected(dlg.Reject)
-	lay.AddWidget(buttons)
-
-	dlg.Resize(420, dlg.SizeHint().Height)
-	input.SetFocus()
-
-	if dlg.Exec() != int(qtwidgets.QDialogAccepted) || !input.Alive() {
-		return "", false
-	}
-	return strings.TrimSpace(input.Text()), true
 }
 
 func (w *MainWindow) promptSaveView() {
@@ -130,30 +90,37 @@ func (w *MainWindow) ApplyView(v config.SavedView) {
 	if sizes := w.splitter.Sizes(); len(sizes) > 0 && sizes[0] >= config.MinSidebarWidth {
 		sidebarW = sizes[0]
 	}
+	avail := v.Width - sidebarW
+	if avail <= 0 {
+		avail = w.paneSplitter.Width()
+	}
+	if avail > 0 {
+		w.splitter.SetSizes([]int{sidebarW, avail})
+	}
 
 	if v.Split {
-		if !w.IsSplit() {
-			w.SetSplit(true)
-		}
 		if v.LeftURL != "" {
 			w.leftPane.navigate(v.LeftURL)
 		}
 		rightURL := v.RightURL
 		if rightURL == "" {
-			rightURL = v.LeftURL
+			rightURL = w.leftPane.loadedURL
 		}
-		if rightURL != "" && w.rightPane != nil {
-			w.rightPane.navigate(rightURL)
-		}
-		avail := v.Width - sidebarW
-		if avail <= 0 {
-			avail = w.paneSplitter.Width()
-		}
-		if avail > 0 {
-			half := avail / 2
-			w.paneSplitter.SetSizes([]int{half, avail - half})
+		if !w.IsSplit() {
+			// Open the right pane directly at rightURL so no extra KIO listing
+			// or phantom Back history entry is created for leftPane's old URL.
+			w.openRightPane(rightURL, avail)
+		} else {
+			if rightURL != "" && w.rightPane != nil {
+				w.rightPane.navigate(rightURL)
+			}
+			if avail > 0 {
+				half := avail / 2
+				w.paneSplitter.SetSizes([]int{half, avail - half})
+			}
 		}
 		w.setActivePane(w.leftPane)
+		w.updatePaneHighlights()
 		w.syncActivePaneUI()
 		w.leftPane.focusActiveView()
 	} else {
@@ -170,20 +137,26 @@ func (w *MainWindow) ApplyView(v config.SavedView) {
 	w.scheduleSave()
 }
 
-func (w *MainWindow) rebuildViewsMenu() {
-	if w.viewsMenu == nil || !w.viewsMenu.Alive() {
-		return
-	}
-	w.viewsMenu.Clear()
+// populateSavedViewsMenu appends an action for each saved view (or a disabled
+// placeholder when none exist) to menu.
+func (w *MainWindow) populateSavedViewsMenu(menu *qtwidgets.QMenu) {
 	if len(w.cfg.SavedViews) == 0 {
-		empty := w.viewsMenu.AddActionText("No saved views")
+		empty := menu.AddActionText("No saved views")
 		empty.SetEnabled(false)
 		return
 	}
 	for _, view := range w.cfg.SavedViews {
 		v := view
 		label := strings.ReplaceAll(v.Name, "&", "&&")
-		act := w.viewsMenu.AddActionText(label)
+		act := menu.AddActionText(label)
 		act.OnTriggered(func(bool) { w.ApplyView(v) })
 	}
+}
+
+func (w *MainWindow) rebuildViewsMenu() {
+	if w.viewsMenu == nil || !w.viewsMenu.Alive() {
+		return
+	}
+	w.viewsMenu.Clear()
+	w.populateSavedViewsMenu(w.viewsMenu)
 }

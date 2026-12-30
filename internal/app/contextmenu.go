@@ -315,17 +315,7 @@ func (w *MainWindow) appendViewsSubmenu(menu *qtwidgets.QMenu) {
 	saveAct.OnTriggered(func(bool) { w.promptSaveView() })
 
 	sub.AddSeparator()
-	if len(w.cfg.SavedViews) == 0 {
-		empty := sub.AddActionText("No saved views")
-		empty.SetEnabled(false)
-		return
-	}
-	for _, view := range w.cfg.SavedViews {
-		v := view
-		label := strings.ReplaceAll(v.Name, "&", "&&")
-		act := sub.AddActionText(label)
-		act.OnTriggered(func(bool) { w.ApplyView(v) })
-	}
+	w.populateSavedViewsMenu(sub)
 }
 
 // ensureSubmenuSpacing ensures submenu labels have comfortable horizontal

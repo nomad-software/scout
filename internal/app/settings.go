@@ -77,6 +77,22 @@ type settingsDialog struct {
 	apply            func() bool
 }
 
+func selectedTableRow(table *qtwidgets.QTableWidget, count int) int {
+	if sel := table.SelectionModel(); sel != nil {
+		rows := sel.SelectedRows()
+		if len(rows) > 0 {
+			if r := rows[0].Row(); r >= 0 && r < count {
+				return r
+			}
+		}
+		return -1
+	}
+	if r := table.CurrentRow(); r >= 0 && r < count {
+		return r
+	}
+	return -1
+}
+
 func formatViewLocations(v config.SavedView) string {
 	left := pathbar.EditableText(v.LeftURL)
 	if !v.Split {
@@ -429,21 +445,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	al.AddLayout(actBtnRow)
 
 	selectedActionRow := func() int {
-		if sel := actionsTable.SelectionModel(); sel != nil {
-			rows := sel.SelectedRows()
-			if len(rows) > 0 {
-				r := rows[0].Row()
-				if r >= 0 && r < len(s.customActions) {
-					return r
-				}
-			}
-			return -1
-		}
-		r := actionsTable.CurrentRow()
-		if r >= 0 && r < len(s.customActions) {
-			return r
-		}
-		return -1
+		return selectedTableRow(actionsTable, len(s.customActions))
 	}
 
 	updateActButtons := func() {
@@ -572,21 +574,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	vl.AddLayout(viewBtnRow)
 
 	selectedViewRow := func() int {
-		if sel := viewsTable.SelectionModel(); sel != nil {
-			rows := sel.SelectedRows()
-			if len(rows) > 0 {
-				r := rows[0].Row()
-				if r >= 0 && r < len(s.savedViews) {
-					return r
-				}
-			}
-			return -1
-		}
-		r := viewsTable.CurrentRow()
-		if r >= 0 && r < len(s.savedViews) {
-			return r
-		}
-		return -1
+		return selectedTableRow(viewsTable, len(s.savedViews))
 	}
 
 	updateViewButtons := func() {

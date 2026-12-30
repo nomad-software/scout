@@ -1120,5 +1120,41 @@ func TestFileTreeScrollFullViewportRepaint(t *testing.T) {
 				t.Errorf("scroll to %d painted partial rects %+v, want full viewport %+v", target, spy.rects, want)
 			}
 		}
+
+		// Exercise ScrollContentsBy fallback when viewport updates are disabled,
+		// SetShowHidden idempotency, TargetDirURL for file/dir/empty, multi-select StartRename,
+		// and ColumnCount on a valid parent index.
+		vp.SetUpdatesEnabled(false)
+		vbar.SetValue(5)
+		vp.SetUpdatesEnabled(true)
+
+		ft.SetShowHidden(false) // already false -> no-op
+		ft.SetShowHidden(true)
+		if !ft.ShowHidden() {
+			t.Errorf("SetShowHidden(true) did not enable hidden files")
+		}
+
+		rootIdx := qtcore.NewQModelIndex()
+		firstIdx := ft.display.Index(0, 0, rootIdx)
+		secondIdx := ft.display.Index(1, 0, rootIdx)
+		if got := ft.display.ColumnCount(firstIdx); got <= 0 {
+			t.Errorf("ColumnCount(valid) = %d, want > 0", got)
+		}
+		sel := ft.Widget().SelectionModel()
+		sel.Select(firstIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		if got := ft.TargetDirURL(); got != rootURL {
+			t.Errorf("TargetDirURL(single file) = %q, want %q", got, rootURL)
+		}
+		sel.Select(secondIdx, qtcore.QItemSelectionModelSelect|qtcore.QItemSelectionModelRows)
+		if ft.StartRename() {
+			t.Errorf("StartRename() on multi-selection should return false")
+		}
+		firstIdx.Delete()
+		secondIdx.Delete()
+		rootIdx.Delete()
+
+		// Reload on an unloaded tree is a safe no-op.
+		emptyTree := New(win, config.Default().View)
+		emptyTree.Reload()
 	})
 }

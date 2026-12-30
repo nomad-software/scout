@@ -328,5 +328,99 @@ func TestSavedViewsToolbarSubmenuAndSettingsTab(t *testing.T) {
 			t.Errorf("selecting 'Alpha & Beta' from context menu did not restore view: split=%v left=%q size=%dx%d",
 				w.IsSplit(), w.leftPane.loadedURL, w.QMainWindow().Width(), w.QMainWindow().Height())
 		}
+		// Opening a split view from single-pane mode must not leave a phantom Back history entry on rightPane.
+		if len(w.rightPane.history) != 1 || w.rightPane.goBack() {
+			t.Errorf("restored rightPane had unexpected phantom history: %v", w.rightPane.history)
+		}
+
+		// 7. Upsert replaces an existing saved view in place, Move Up/Down reorder in Settings,
+		//    cancel Save View is a no-op, and ApplyView handles split->split & empty RightURL.
+		w.ApplyView(config.SavedView{
+			Name:    "SplitSame",
+			Width:   1100,
+			Height:  680,
+			Split:   true,
+			LeftURL: wantRoot,
+		})
+		if w.leftPane.loadedURL != wantRoot || w.rightPane.loadedURL != wantRoot {
+			t.Errorf("ApplyView split with empty RightURL = (%q, %q), want (%q, %q)",
+				w.leftPane.loadedURL, w.rightPane.loadedURL, wantRoot, wantRoot)
+		}
+		if got := formatViewLocations(config.SavedView{Split: true, LeftURL: wantRoot}); !strings.Contains(got, root+"  |  "+root) {
+			t.Errorf("formatViewLocations(split empty right) = %q", got)
+		}
+
+		// Upsert existing name ("From Context Menu") updates instead of duplicating.
+		beforeCount := len(w.cfg.SavedViews)
+		fillSaveViewModal("From Context Menu")
+		w.runAction("views")
+		if len(w.cfg.SavedViews) != beforeCount {
+			t.Errorf("saving existing view name changed count from %d to %d", beforeCount, len(w.cfg.SavedViews))
+		}
+
+		// Cancelling Save View dialog leaves saved views unchanged.
+		qutetest.WhenModal(t, func(m *qtwidgets.QWidget) {
+			if dlg := qtwidgets.QDialogCast(m.AsQObject()); dlg != nil {
+				dlg.Reject()
+			}
+		})
+		w.runAction("views")
+		if len(w.cfg.SavedViews) != beforeCount {
+			t.Errorf("cancelling Save View changed count from %d to %d", beforeCount, len(w.cfg.SavedViews))
+		}
+
+		// Settings -> Views Move Up and Move Down buttons reorder rows cleanly.
+		s2 := w.newSettingsDialog()
+		defer s2.dlg.Delete()
+		s2.tabs.SetCurrentIndex(3)
+		var upBtn, downBtn *qtwidgets.QPushButton
+		var findReorder func(o *qtcore.QObject)
+		findReorder = func(o *qtcore.QObject) {
+			if pb := qtwidgets.QPushButtonCast(o); pb != nil {
+				switch pb.ObjectName() {
+				case "settingsViewUp":
+					upBtn = pb
+				case "settingsViewDown":
+					downBtn = pb
+				}
+			}
+			for _, c := range o.Children() {
+				findReorder(c)
+			}
+		}
+		findReorder(s2.tabs.Widget(3).AsQObject())
+		if upBtn == nil || downBtn == nil {
+			t.Fatalf("missing Move Up/Down buttons in Views tab")
+		}
+		firstBefore := s2.viewsTable.Item(0, 0).Text()
+		secondBefore := s2.viewsTable.Item(1, 0).Text()
+		s2.viewsTable.SelectRow(0)
+		qutetest.Wait(20)
+		qutetest.Click(downBtn)
+		if got := s2.viewsTable.Item(1, 0).Text(); got != firstBefore {
+			t.Errorf("after Move Down, row 1 = %q, want %q", got, firstBefore)
+		}
+		qutetest.Click(upBtn)
+		if got := s2.viewsTable.Item(0, 0).Text(); got != firstBefore || s2.viewsTable.Item(1, 0).Text() != secondBefore {
+			t.Errorf("after Move Up, rows = (%q, %q), want (%q, %q)",
+				s2.viewsTable.Item(0, 0).Text(), s2.viewsTable.Item(1, 0).Text(), firstBefore, secondBefore)
+		}
+		if !s2.apply() {
+			t.Fatalf("s2.apply() failed")
+		}
+
+		// Save error surfaces in the status bar without mutating SavedViews.
+		blocker := filepath.Join(t.TempDir(), "not-a-dir")
+		if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		origCfgPath := w.cfgPath
+		w.cfgPath = filepath.Join(blocker, "settings.json")
+		fillSaveViewModal("Should Fail")
+		w.runAction("views")
+		w.cfgPath = origCfgPath
+		if !strings.Contains(w.QMainWindow().StatusBar().CurrentMessage(), "Could not save view") {
+			t.Errorf("expected save error in status bar, got %q", w.QMainWindow().StatusBar().CurrentMessage())
+		}
 	})
 }

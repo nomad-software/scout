@@ -5,7 +5,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nomad-software/gokio"
+	"github.com/nomad-software/qute/qtcore"
+	"github.com/nomad-software/qute/qtwidgets"
+	"github.com/nomad-software/qute/qutetest"
 )
+
+func TestMain(m *testing.M) {
+	qutetest.TestMain(m)
+}
 
 func TestNormalizeLocationURL(t *testing.T) {
 	tests := []struct {
@@ -140,20 +149,66 @@ func TestColumnMappingRoundTrip(t *testing.T) {
 }
 
 func TestSupportedSchemesExcludesRecentAndIncludesRequired(t *testing.T) {
-	schemes := SupportedSchemes()
-	seen := make(map[string]bool, len(schemes))
-	for _, s := range schemes {
-		if excludedSchemes[s] {
-			t.Errorf("SupportedSchemes returned excluded scheme %q", s)
+	qutetest.Run(t, func() {
+		gokio.Attach()
+		schemes := SupportedSchemes()
+		seen := make(map[string]bool, len(schemes))
+		for _, s := range schemes {
+			if excludedSchemes[s] {
+				t.Errorf("SupportedSchemes returned excluded scheme %q", s)
+			}
+			if seen[s] {
+				t.Errorf("SupportedSchemes returned duplicate scheme %q", s)
+			}
+			seen[s] = true
 		}
-		if seen[s] {
-			t.Errorf("SupportedSchemes returned duplicate scheme %q", s)
+		for _, req := range []string{"file", "trash", "sftp", "smb", "remote", "network", "mtp", "afc", "camera", "audiocd", "kdeconnect"} {
+			if !seen[req] {
+				t.Errorf("SupportedSchemes missing required scheme %q", req)
+			}
 		}
-		seen[s] = true
+	})
+}
+
+func TestBridgePointerWrappersAndEdgeCases(t *testing.T) {
+	if got := FormatURL(nil); got != "" {
+		t.Errorf("FormatURL(nil) = %q, want empty", got)
 	}
-	for _, req := range []string{"file", "trash", "sftp", "smb", "remote", "network", "mtp", "afc", "camera", "audiocd", "kdeconnect"} {
-		if !seen[req] {
-			t.Errorf("SupportedSchemes missing required scheme %q", req)
-		}
+	if IsExcludedScheme("://invalid-url") {
+		t.Errorf("IsExcludedScheme(invalid) = true, want false")
 	}
+	if isValidScheme("") || isValidScheme("1abc") || isValidScheme("ab_cd") {
+		t.Errorf("isValidScheme accepted invalid scheme")
+	}
+	if !isValidScheme("a+b-c.1") {
+		t.Errorf("isValidScheme rejected valid RFC3986 scheme")
+	}
+	if hasURLScheme("abc:") {
+		t.Errorf("hasURLScheme('abc:') = true, want false")
+	}
+
+	recordDiscoveredSchemes([]string{"", "file", "mycustomproto"})
+	if !isKnownKIOProtocol("mycustomproto") {
+		t.Errorf("expected discovered protocol mycustomproto to be recognized")
+	}
+	if isKnownKIOProtocol("file") {
+		t.Errorf("file must not be recorded as opaque KIO protocol")
+	}
+
+	qutetest.Run(t, func() {
+		w := qtwidgets.NewQWidget(nil)
+		defer w.Delete()
+		if bw := Widget(w.Ptr()); bw == nil || bw.Ptr() != w.Ptr() {
+			t.Errorf("Widget wrapper mismatch")
+		}
+
+		proxy := qtcore.NewQSortFilterProxyModel(nil)
+		defer proxy.Delete()
+		if bm := Model(proxy.Ptr()); bm == nil || bm.Ptr() != proxy.Ptr() {
+			t.Errorf("Model wrapper mismatch")
+		}
+		if bp := SortFilterProxy(proxy.Ptr()); bp == nil || bp.Ptr() != proxy.Ptr() {
+			t.Errorf("SortFilterProxy wrapper mismatch")
+		}
+	})
 }

@@ -354,7 +354,7 @@ func (p *filePane) navigate(rawURL string) {
 		return
 	}
 	if u == p.loadedURL {
-		if p.searchActive {
+		if p.searchActive || (p.searchBar != nil && p.searchBar.IsVisible()) {
 			p.closeSearch()
 		}
 		return

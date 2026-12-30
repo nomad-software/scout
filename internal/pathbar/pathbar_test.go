@@ -446,10 +446,18 @@ func TestPathBarActiveHighlightAndInteract(t *testing.T) {
 			t.Errorf("ActiveHighlight should default to false")
 		}
 		pb.SetActiveHighlight(true)
+		pb.SetActiveHighlight(true) // idempotent
 		if !pb.ActiveHighlight() {
 			t.Errorf("ActiveHighlight should be true after SetActiveHighlight(true)")
 		}
 		pb.RefreshPalette()
+		// Exercise palette & style change event filter branches.
+		palEv := qtcore.NewQEvent(qtcore.QEventApplicationPaletteChange)
+		qtcore.QCoreApplicationSendEvent(pb.LineEdit(), palEv)
+		palEv.Delete()
+		styleEv := qtcore.NewQEvent(qtcore.QEventStyleChange)
+		qtcore.QCoreApplicationSendEvent(pb.LineEdit(), styleEv)
+		styleEv.Delete()
 		qutetest.Wait(20)
 		pb.SetActiveHighlight(false)
 		if pb.ActiveHighlight() {
@@ -471,6 +479,14 @@ func TestPathBarActiveHighlightAndInteract(t *testing.T) {
 		qutetest.Click(pb.EditButton())
 		if interacted <= before {
 			t.Errorf("clicking Edit button did not trigger OnInteract")
+		}
+		// Clicking empty area in breadcrumb scroll viewport triggers OnInteract.
+		pb.SetEditing(false)
+		before = interacted
+		vp := pb.scroll.Viewport()
+		qutetest.ClickAt(vp, qtcore.LeftButton, qtcore.QPoint{X: vp.Width() - 5, Y: vp.Height() / 2})
+		if interacted <= before {
+			t.Errorf("clicking empty viewport area did not trigger OnInteract")
 		}
 	})
 }

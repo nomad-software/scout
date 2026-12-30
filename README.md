@@ -184,8 +184,9 @@ and icon under `~/.local/share` so desktop menus and docks recognize it. Set
 ## Layout
 
 - `main.go` — entry point and CLI flags.
-- `internal/app` — main window, toolbar, Settings dialog, Batch Rename dialog,
-  search results view, context menu, themes, and dynamic SVG icon engine.
+- `internal/app` — main window, split view, saved views, toolbar, Settings
+  dialog, Batch Rename dialog, search results view, context menu, themes, and
+  dynamic SVG icon engine.
 - `internal/appicon` — embedded 256×256 PNG application icon.
 - `internal/bridge` — Qt/KIO pointer helpers, URL normalization, local-path
   conversion, scheme filtering, and column mapping.
