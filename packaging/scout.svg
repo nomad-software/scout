@@ -1,54 +1,54 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="14 14 228 228">
-  <!-- In the style of Termite's icon: a thick dark outline, a pastel blue
-       window body with a lighter title bar and window buttons, and a dark
-       panel showing Scout's Places sidebar and expandable tree list. -->
+  <!-- In the style of Termite's icon: a thick dark outline, a warm tan
+       window body with a lighter beige title bar and window buttons, and a
+       dark panel showing Scout's Places sidebar and expandable tree list. -->
   <defs>
     <rect id="panel" x="34" y="80" width="188" height="128" rx="12"/>
     <clipPath id="clip-panel"><use href="#panel"/></clipPath>
   </defs>
 
   <!-- window body with a thick dark outline -->
-  <rect x="14" y="28" width="228" height="200" rx="30" fill="#233254"/>
-  <rect x="24" y="38" width="208" height="180" rx="21" fill="#7db2f2"/>
+  <rect x="14" y="28" width="228" height="200" rx="30" fill="#3d2f22"/>
+  <rect x="24" y="38" width="208" height="180" rx="21" fill="#a87f52"/>
 
-  <!-- title bar highlight -->
-  <path d="M45 38 h166 a21 21 0 0 1 21 21 v13 H24 v-13 a21 21 0 0 1 21 -21 z" fill="#add3fc"/>
-  <circle cx="50" cy="56" r="7.5" fill="#233254"/>
-  <circle cx="73" cy="56" r="7.5" fill="#233254"/>
-  <circle cx="96" cy="56" r="7.5" fill="#233254"/>
+  <!-- title bar -->
+  <path d="M45 38 h166 a21 21 0 0 1 21 21 v13 H24 v-13 a21 21 0 0 1 21 -21 z" fill="#be9b6c"/>
+  <circle cx="50" cy="56" r="7.5" fill="#3d2f22"/>
+  <circle cx="73" cy="56" r="7.5" fill="#3d2f22"/>
+  <circle cx="96" cy="56" r="7.5" fill="#3d2f22"/>
 
   <!-- dark inner panel: Places sidebar and expandable file tree -->
-  <use href="#panel" fill="#233254"/>
+  <use href="#panel" fill="#3d2f22"/>
   <g clip-path="url(#clip-panel)">
     <!-- active row highlight band -->
-    <rect x="82" y="118" width="140" height="24" fill="#354a78"/>
+    <rect x="82" y="118" width="140" height="24" fill="#5c4734"/>
 
     <!-- pane divider -->
-    <rect x="76" y="80" width="6" height="128" fill="#7db2f2"/>
+    <rect x="76" y="80" width="6" height="128" fill="#a87f52"/>
 
     <!-- Places sidebar items -->
-    <rect x="43" y="97" width="24" height="10" rx="5" fill="#add3fc"/>
-    <rect x="43" y="125" width="24" height="10" rx="5" fill="#e8f3ff"/>
-    <rect x="43" y="153" width="24" height="10" rx="5" fill="#add3fc"/>
-    <rect x="43" y="181" width="24" height="10" rx="5" fill="#add3fc"/>
+    <rect x="43" y="97" width="24" height="10" rx="5" fill="#e5d4b9"/>
+    <rect x="43" y="125" width="24" height="10" rx="5" fill="#fcf5e8"/>
+    <rect x="43" y="153" width="24" height="10" rx="5" fill="#e5d4b9"/>
+    <rect x="43" y="181" width="24" height="10" rx="5" fill="#e5d4b9"/>
 
     <!-- subtle vertical tree guide connecting indented children -->
-    <path d="M101 115 V158" fill="none" stroke="#5275b5" stroke-width="4.5" stroke-linecap="round"/>
+    <path d="M101 115 V158" fill="none" stroke="#967654" stroke-width="4.5" stroke-linecap="round"/>
 
     <!-- row 1: expanded folder -->
-    <path d="M94 98 L101 106 L108 98" fill="none" stroke="#a8ecf7" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="117" y="97" width="76" height="10" rx="5" fill="#a8ecf7"/>
+    <path d="M94 98 L101 106 L108 98" fill="none" stroke="#ecc684" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="117" y="97" width="76" height="10" rx="5" fill="#ecc684"/>
 
     <!-- row 2: selected indented child file -->
-    <circle cx="117" cy="130" r="5" fill="#e8f3ff"/>
-    <rect x="129" y="125" width="72" height="10" rx="5" fill="#e8f3ff"/>
+    <circle cx="117" cy="130" r="5" fill="#fcf5e8"/>
+    <rect x="129" y="125" width="72" height="10" rx="5" fill="#fcf5e8"/>
 
     <!-- row 3: indented child file -->
-    <circle cx="117" cy="158" r="5" fill="#bcd3ff"/>
-    <rect x="129" y="153" width="54" height="10" rx="5" fill="#bcd3ff"/>
+    <circle cx="117" cy="158" r="5" fill="#dfd0b8"/>
+    <rect x="129" y="153" width="54" height="10" rx="5" fill="#dfd0b8"/>
 
     <!-- row 4: collapsed folder -->
-    <path d="M97 179 L105 186 L97 193" fill="none" stroke="#a8ecf7" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="117" y="181" width="64" height="10" rx="5" fill="#a8ecf7"/>
+    <path d="M97 179 L105 186 L97 193" fill="none" stroke="#ecc684" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="117" y="181" width="64" height="10" rx="5" fill="#ecc684"/>
   </g>
 </svg>
