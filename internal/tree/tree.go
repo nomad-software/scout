@@ -444,10 +444,46 @@ func (h *paddedHeaderView) SectionSizeFromContents(logicalIndex int) qtcore.QSiz
 // hiddenFadeDelegate renders hidden files and folders at 60% opacity (both
 // icon and text across all columns), adds horizontal text padding to the
 // Size, Modified, and Permissions columns using Qt's native QStyle primitives,
-// and selects only the filename stem when starting inline rename.
+// and styles inline rename with a framed native QLineEdit and stem selection.
 type hiddenFadeDelegate struct {
 	qtwidgets.QStyledItemDelegateBase
-	display *displayProxy
+	display     *displayProxy
+	editingRow  *qtcore.QPersistentModelIndex
+	painting    bool
+	onEditEnded func()
+}
+
+func (d *hiddenFadeDelegate) setEditingRow(index *qtcore.QModelIndex) {
+	d.clearEditingRow()
+	if index != nil && index.IsValid() {
+		d.editingRow = qtcore.NewQPersistentModelIndexWithModelIndex(index)
+	}
+}
+
+func (d *hiddenFadeDelegate) clearEditingRow() {
+	if d.editingRow != nil {
+		if d.editingRow.Alive() {
+			d.editingRow.Delete()
+		}
+		d.editingRow = nil
+	}
+}
+
+func (d *hiddenFadeDelegate) isEditingNameCell(index *qtcore.QModelIndex) bool {
+	if d.editingRow == nil || !d.editingRow.Alive() || !d.editingRow.IsValid() {
+		return false
+	}
+	if index == nil || !index.IsValid() || index.Column() != int(kiowidgets.KDirModelName) {
+		return false
+	}
+	if index.Row() != d.editingRow.Row() {
+		return false
+	}
+	p1 := index.Parent()
+	defer p1.Delete()
+	p2 := d.editingRow.Parent()
+	defer p2.Delete()
+	return p1.Row() == p2.Row() && p1.Column() == p2.Column() && p1.InternalPointer() == p2.InternalPointer()
 }
 
 func (d *hiddenFadeDelegate) Paint(painter *qtgui.QPainter, option *qtwidgets.QStyleOptionViewItem, index *qtcore.QModelIndex) {
@@ -460,7 +496,65 @@ func (d *hiddenFadeDelegate) Paint(painter *qtgui.QPainter, option *qtwidgets.QS
 		d.paintPaddedText(painter, option, index)
 		return
 	}
+	d.painting = true
+	defer func() { d.painting = false }()
 	d.Super().Paint(painter, option, index)
+}
+
+func (d *hiddenFadeDelegate) InitStyleOption(option *qtwidgets.QStyleOptionViewItem, index *qtcore.QModelIndex) {
+	d.Super().InitStyleOption(option, index)
+	if d.painting && d.isEditingNameCell(index) {
+		// Keep the file/folder icon visible while hiding the underlying filename
+		// text so it never peeks out behind the framed QLineEdit's borders or corners.
+		option.SetText("")
+	}
+}
+
+func (d *hiddenFadeDelegate) CreateEditor(parent *qtwidgets.QWidget, option *qtwidgets.QStyleOptionViewItem, index *qtcore.QModelIndex) *qtwidgets.QWidget {
+	le := qtwidgets.NewQLineEdit(parent)
+	le.SetObjectName("inlineRenameEditor")
+	le.SetFrame(true)
+	le.SetAutoFillBackground(true)
+	return le.AsQWidget()
+}
+
+func (d *hiddenFadeDelegate) UpdateEditorGeometry(editor *qtwidgets.QWidget, option *qtwidgets.QStyleOptionViewItem, index *qtcore.QModelIndex) {
+	d.Super().UpdateEditorGeometry(editor, option, index)
+	if editor == nil || !editor.Alive() {
+		return
+	}
+	geom := editor.Geometry()
+
+	// Use the native QLineEdit's framed height so borders and vertical text
+	// padding are never cramped, centered on the row and clamped inside the
+	// viewport so the top and bottom rows never clip their frame.
+	h := editor.SizeHint().Height
+	if h < geom.Height {
+		h = geom.Height
+	}
+	y := geom.Y - (h-geom.Height)/2
+	if parent := editor.ParentWidget(); parent != nil && parent.Alive() {
+		if y+h > parent.Height() {
+			y = parent.Height() - h
+		}
+	}
+	if y < 0 {
+		y = 0
+	}
+
+	x := geom.X
+	w := geom.Width
+	if w > 48 {
+		w -= 4
+	}
+	editor.SetGeometryRect(qtcore.QRect{X: x, Y: y, Width: w, Height: h})
+}
+
+func (d *hiddenFadeDelegate) DestroyEditor(editor *qtwidgets.QWidget, index *qtcore.QModelIndex) {
+	d.Super().DestroyEditor(editor, index)
+	if d.onEditEnded != nil {
+		d.onEditEnded()
+	}
 }
 
 func (d *hiddenFadeDelegate) SizeHint(option *qtwidgets.QStyleOptionViewItem, index *qtcore.QModelIndex) qtcore.QSize {
@@ -594,9 +688,11 @@ type FileTree struct {
 	proxyModel        *kiofilewidgets.KDirSortFilterProxyModel
 	qtProxy           *qtcore.QSortFilterProxyModel
 	display           *displayProxy
+	delegate          *hiddenFadeDelegate
 	currentURL        string
 	applyingPrefs     bool
 	branchPressActive bool
+	renaming          bool
 	trailingWidth     int
 	lastSortCol       int
 	lastSortOrder     qtcore.SortOrder
@@ -705,10 +801,13 @@ func New(parent qtwidgets.QWidgetLike, prefs config.ViewSettings) *FileTree {
 		proxyModel:    proxyModel,
 		qtProxy:       qtProxy,
 		display:       disp,
+		delegate:      delegate,
 		trailingWidth: config.DefaultTrailingWidth,
 		lastSortCol:   int(kiowidgets.KDirModelName),
 		lastSortOrder: qtcore.AscendingOrder,
 	}
+
+	delegate.onEditEnded = ft.finishRename
 
 	ft.applyPrefs(prefs, false)
 	disp.onRename = func(item *kiocore.KFileItem, newName string) {
@@ -826,9 +925,51 @@ func (ft *FileTree) StartRename() bool {
 		return false
 	}
 	defer nameIdx.Delete()
-	ft.view.SetCurrentIndex(nameIdx)
+
+	ft.clearRenaming()
+	ft.renaming = true
+	ft.delegate.setEditingRow(nameIdx)
+	if sel != nil {
+		// Remove row highlight while renaming so the framed input sits cleanly
+		// on the base background; finishRename restores it when editing ends.
+		sel.SetCurrentIndex(nameIdx, qtcore.QItemSelectionModelClear)
+	} else {
+		ft.view.SetCurrentIndex(nameIdx)
+	}
 	ft.view.Edit(nameIdx)
+	if ft.view.Protected().State() != qtwidgets.QAbstractItemViewEditingState {
+		ft.finishRename()
+		return false
+	}
 	return true
+}
+
+func (ft *FileTree) clearRenaming() {
+	ft.renaming = false
+	if ft.delegate != nil {
+		ft.delegate.clearEditingRow()
+	}
+}
+
+func (ft *FileTree) finishRename() {
+	if !ft.renaming {
+		return
+	}
+	var restoreIdx *qtcore.QModelIndex
+	if ft.delegate != nil && ft.delegate.editingRow != nil && ft.delegate.editingRow.Alive() && ft.delegate.editingRow.IsValid() {
+		restoreIdx = ft.delegate.editingRow.Sibling(ft.delegate.editingRow.Row(), int(kiowidgets.KDirModelName))
+	}
+	ft.clearRenaming()
+	if restoreIdx != nil {
+		defer restoreIdx.Delete()
+		if restoreIdx.IsValid() && ft.view.Alive() {
+			if sel := ft.view.SelectionModel(); sel != nil && !sel.HasSelection() {
+				sel.SetCurrentIndex(restoreIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+			}
+			ft.view.Viewport().Update()
+		}
+	}
+	ft.emitStatus()
 }
 
 // SelectedURLs returns the KIO URLs of all currently selected rows.
@@ -850,6 +991,7 @@ func (ft *FileTree) SelectedURLs() []string {
 func (ft *FileTree) OpenURL(url string) {
 	ft.currentURL = bridge.NormalizeLocationURL(url)
 	ft.branchPressActive = false
+	ft.clearRenaming()
 	ft.view.ClearSelection()
 	ft.dirModel.OpenUrl(ft.currentURL)
 	ft.emitStatus()
@@ -1381,6 +1523,9 @@ func (ft *FileTree) wireSignals() {
 
 	if sel := ft.view.SelectionModel(); sel != nil {
 		sel.OnSelectionChanged(func(*qtcore.QItemSelection, *qtcore.QItemSelection) {
+			if ft.renaming {
+				return
+			}
 			ft.emitStatus()
 		})
 	}

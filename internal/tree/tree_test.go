@@ -553,10 +553,19 @@ func TestInlineRenameEnterDoesNotActivate(t *testing.T) {
 		if editor == nil {
 			t.Fatalf("inline rename editor not found for file")
 		}
+		if !editor.HasFrame() {
+			t.Errorf("inline rename editor HasFrame() = false, want true")
+		}
+		if sel.HasSelection() {
+			t.Errorf("row selection should be cleared while inline rename editor is active")
+		}
 		editor.SetText("renamed.txt")
 		qutetest.Key(editor, qtcore.Key_Return, qtcore.NoModifier)
 		waitEditorClosed(ft)
 		qutetest.Wait(30)
+		if !sel.IsSelected(docIdx) {
+			t.Errorf("row highlight should be restored on doc.txt after Return")
+		}
 
 		if renamedTo != "renamed.txt" {
 			t.Errorf("Return in inline rename: renamedTo = %q, want %q", renamedTo, "renamed.txt")
@@ -655,6 +664,25 @@ func TestInlineRenameEnterDoesNotActivate(t *testing.T) {
 		}
 		if escaped != 0 {
 			t.Errorf("Escape in inline rename unexpectedly triggered OnEscape (%d times)", escaped)
+		}
+		if !sel.IsSelected(subIdx) {
+			t.Errorf("row highlight should be restored on sub after Escape")
+		}
+
+		// 5b. Clicking another row while renaming ends editing and selects the clicked row.
+		if !ft.StartRename() {
+			t.Fatalf("StartRename() = false (click other row)")
+		}
+		if findEditor(ft) == nil {
+			t.Fatalf("inline rename editor not found (click other row)")
+		}
+		docRect := ft.Widget().VisualRect(docIdx)
+		qutetest.ClickAt(ft.Widget().Viewport(), qtcore.LeftButton, docRect.Center())
+		waitEditorClosed(ft)
+		qutetest.Wait(30)
+		if !sel.IsSelected(docIdx) || sel.IsSelected(subIdx) {
+			t.Errorf("clicking doc.txt during sub rename left selection doc=%v sub=%v, want doc=true sub=false",
+				sel.IsSelected(docIdx), sel.IsSelected(subIdx))
 		}
 
 		// 6. After editing ends, pressing Return on the tree still activates items normally.

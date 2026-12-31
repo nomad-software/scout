@@ -178,7 +178,8 @@ func TestInlineRenameAndUndo(t *testing.T) {
 		}
 		qutetest.Wait(40)
 
-		// Find the active inline QLineEdit inside the tree viewport and verify stem selection.
+		// Find the active inline QLineEdit inside the tree viewport and verify framing,
+		// stem selection, and cleared row highlight during rename.
 		var editor *qtwidgets.QLineEdit
 		for _, child := range w.Tree().Widget().Viewport().Children() {
 			if le := qtwidgets.QLineEditCast(child); le != nil && le.IsVisible() {
@@ -189,6 +190,12 @@ func TestInlineRenameAndUndo(t *testing.T) {
 		if editor == nil {
 			t.Errorf("inline rename QLineEdit not found")
 			return
+		}
+		if !editor.HasFrame() {
+			t.Errorf("inline rename editor HasFrame() = false, want true")
+		}
+		if sel := w.Tree().Widget().SelectionModel(); sel != nil && sel.HasSelection() {
+			t.Errorf("row selection should be cleared while inline rename is active")
 		}
 		if got := editor.SelectedText(); got != "readme" {
 			t.Errorf("selected stem = %q, want %q", got, "readme")
@@ -213,6 +220,9 @@ func TestInlineRenameAndUndo(t *testing.T) {
 		}, 5*time.Second) {
 			t.Errorf("inline rename did not rename/record readme.md -> notes.md (recorded=%d)", recorded)
 			return
+		}
+		if sel := w.Tree().Widget().SelectionModel(); sel == nil || len(sel.SelectedRows()) != 1 {
+			t.Errorf("row highlight was not restored after inline rename commit")
 		}
 
 		// Undo rename restores readme.md.
