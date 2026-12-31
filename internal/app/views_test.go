@@ -424,3 +424,237 @@ func TestSavedViewsToolbarSubmenuAndSettingsTab(t *testing.T) {
 		}
 	})
 }
+
+func TestSavedViewShortcuts(t *testing.T) {
+	root := makeFixtureDir(t)
+	alphaDir := filepath.Join(root, "alpha")
+	betaDir := filepath.Join(root, "beta")
+	wantRoot := bridge.NormalizeLocationURL(root)
+	wantAlpha := bridge.NormalizeLocationURL(alphaDir)
+	wantBeta := bridge.NormalizeLocationURL(betaDir)
+	cfgPath := filepath.Join(t.TempDir(), "settings.json")
+
+	cfg := config.Default()
+	cfg.SavedViews = []config.SavedView{
+		{Name: "Root Single", Width: 960, Height: 600, Split: false, LeftURL: wantRoot},
+		{Name: "Alpha & Beta", Width: 1240, Height: 740, Split: true, LeftURL: wantAlpha, RightURL: wantBeta},
+	}
+	if err := config.SaveTo(cfgPath, cfg); err != nil {
+		t.Fatalf("SaveTo initial config: %v", err)
+	}
+
+	qutetest.Run(t, func() {
+		attachKIO()
+
+		w := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		w.Show()
+		w.QMainWindow().ActivateWindow()
+		if !waitUntil(func() bool { return w.Tree().RowCount() == 3 }, 5*time.Second) {
+			w.Delete()
+			t.Fatalf("expected 3 rows initially, got %d", w.Tree().RowCount())
+		}
+
+		s := w.newSettingsDialog()
+		s.dlg.Show()
+		qutetest.Wait(40)
+
+		if len(s.viewShortcutEdits) != 2 {
+			t.Fatalf("viewShortcutEdits len = %d, want 2", len(s.viewShortcutEdits))
+		}
+		edSingle := s.viewShortcutEdits["Root Single"]
+		edSplit := s.viewShortcutEdits["Alpha & Beta"]
+		if edSingle == nil || edSplit == nil {
+			t.Fatalf("missing view shortcut editors (single=%v split=%v)", edSingle != nil, edSplit != nil)
+		}
+		if !s.tabs.Widget(5).IsAncestorOf(edSingle.AsQWidget()) || !s.tabs.Widget(5).IsAncestorOf(edSplit.AsQWidget()) {
+			t.Errorf("view shortcut edits are not inside the Keyboard Shortcuts tab")
+		}
+
+		// Assign shortcuts to both saved views, verify clash detection against built-in action.
+		ksClash := keySequence("Ctrl+F")
+		edSingle.SetKeySequence(ksClash)
+		ksClash.Delete()
+
+		s.tabs.SetCurrentIndex(0)
+		var warningText string
+		qutetest.WhenModal(t, func(m *qtwidgets.QWidget) {
+			box := qtwidgets.QMessageBoxCast(m)
+			warningText = box.Text()
+			qutetest.Click(box.Button(qtwidgets.QMessageBoxOk))
+		})
+		if s.apply() {
+			t.Errorf("clash between saved view and Search action should be refused")
+		}
+		if s.tabs.CurrentIndex() != 5 {
+			t.Errorf("active tab after view/action clash = %d, want 5", s.tabs.CurrentIndex())
+		}
+		if !strings.Contains(warningText, "Ctrl+F: Search, View: Root Single") {
+			t.Errorf("view/action clash warning = %q, want Ctrl+F: Search, View: Root Single", warningText)
+		}
+
+		// Clash between two saved views must also be refused.
+		ks1 := keySequence("Ctrl+1")
+		edSingle.SetKeySequence(ks1)
+		edSplit.SetKeySequence(ks1)
+		ks1.Delete()
+		warningText = ""
+		qutetest.WhenModal(t, func(m *qtwidgets.QWidget) {
+			box := qtwidgets.QMessageBoxCast(m)
+			warningText = box.Text()
+			qutetest.Click(box.Button(qtwidgets.QMessageBoxOk))
+		})
+		if s.apply() {
+			t.Errorf("clash between two saved views should be refused")
+		}
+		if !strings.Contains(warningText, "Ctrl+1: View: Root Single, View: Alpha & Beta") {
+			t.Errorf("view/view clash warning = %q, want Ctrl+1: View: Root Single, View: Alpha & Beta", warningText)
+		}
+
+		// Assign distinct shortcuts, reorder views in the Views tab before applying, and verify
+		// unsaved view shortcut edits survive the reorder.
+		ks2 := keySequence("Ctrl+2")
+		edSplit.SetKeySequence(ks2)
+		ks2.Delete()
+
+		s.savedViews[0], s.savedViews[1] = s.savedViews[1], s.savedViews[0]
+		s.refreshViews(0)
+		if got := s.viewShortcutEdits["Root Single"].KeySequence().ToString(); got != "Ctrl+1" {
+			t.Errorf("Root Single shortcut after reorder = %q, want Ctrl+1", got)
+		}
+		if got := s.viewShortcutEdits["Alpha & Beta"].KeySequence().ToString(); got != "Ctrl+2" {
+			t.Errorf("Alpha & Beta shortcut after reorder = %q, want Ctrl+2", got)
+		}
+
+		if !s.apply() {
+			t.Fatalf("apply() failed for valid saved view shortcuts")
+		}
+
+		// Verify saved views menu shows the assigned shortcuts.
+		for _, a := range w.viewsMenu.Actions() {
+			clean := strings.ReplaceAll(a.Text(), "&&", "&")
+			switch clean {
+			case "Root Single":
+				if got := a.Shortcut().ToString(); got != "Ctrl+1" {
+					t.Errorf("Root Single menu shortcut = %q, want Ctrl+1", got)
+				}
+			case "Alpha & Beta":
+				if got := a.Shortcut().ToString(); got != "Ctrl+2" {
+					t.Errorf("Alpha & Beta menu shortcut = %q, want Ctrl+2", got)
+				}
+			}
+		}
+
+		// Close settings dialog and trigger both saved view shortcuts via real key presses.
+		s.dlg.Hide()
+		w.QMainWindow().ActivateWindow()
+		w.Tree().Widget().SetFocus()
+		qutetest.Wait(40)
+
+		qutetest.Key(w.Tree().Widget(), qtcore.Key_2, qtcore.ControlModifier)
+		if !waitUntil(func() bool {
+			return w.IsSplit() && w.leftPane.loadedURL == wantAlpha && w.rightPane != nil && w.rightPane.loadedURL == wantBeta &&
+				w.QMainWindow().Width() == 1240 && w.QMainWindow().Height() == 740
+		}, 3*time.Second) {
+			t.Fatalf("Ctrl+2 did not apply Alpha & Beta view: split=%v left=%q size=%dx%d",
+				w.IsSplit(), w.leftPane.loadedURL, w.QMainWindow().Width(), w.QMainWindow().Height())
+		}
+
+		qutetest.Key(w.Tree().Widget(), qtcore.Key_1, qtcore.ControlModifier)
+		if !waitUntil(func() bool {
+			return !w.IsSplit() && w.CurrentURL() == wantRoot &&
+				w.QMainWindow().Width() == 960 && w.QMainWindow().Height() == 600
+		}, 3*time.Second) {
+			t.Fatalf("Ctrl+1 did not apply Root Single view: split=%v url=%q size=%dx%d",
+				w.IsSplit(), w.CurrentURL(), w.QMainWindow().Width(), w.QMainWindow().Height())
+		}
+
+		// Overwriting an existing view via upsertSavedView preserves its assigned shortcut.
+		updated, _ := upsertSavedView(w.cfg.SavedViews, config.SavedView{
+			Name:    "Root Single",
+			Width:   1000,
+			Height:  620,
+			LeftURL: wantRoot,
+		})
+		for _, v := range updated {
+			if v.Name == "Root Single" && v.Shortcut != "Ctrl+1" {
+				t.Errorf("upsertSavedView lost shortcut on Root Single: %q", v.Shortcut)
+			}
+		}
+
+		// Restore Defaults clears saved view shortcuts too.
+		s.dlg.Show()
+		qutetest.Wait(20)
+		qutetest.Click(s.restoreShortcuts)
+		qutetest.Wait(20)
+		if got := s.viewShortcutEdits["Root Single"].KeySequence().ToString(); got != "" {
+			t.Errorf("after Restore Defaults, Root Single shortcut = %q, want empty", got)
+		}
+		if got := s.viewShortcutEdits["Alpha & Beta"].KeySequence().ToString(); got != "" {
+			t.Errorf("after Restore Defaults, Alpha & Beta shortcut = %q, want empty", got)
+		}
+		s.dlg.Delete()
+		w.Delete()
+
+		// Reopening a fresh MainWindow restores persisted view shortcuts and activates them.
+		w2 := NewWindow(Options{
+			StartURL:   root,
+			ConfigPath: cfgPath,
+		})
+		defer w2.Delete()
+		w2.Show()
+		w2.QMainWindow().ActivateWindow()
+		if !waitUntil(func() bool { return w2.Tree().RowCount() == 3 }, 5*time.Second) {
+			t.Fatalf("w2 expected 3 rows initially, got %d", w2.Tree().RowCount())
+		}
+		w2.Tree().Widget().SetFocus()
+		qutetest.Wait(40)
+		qutetest.Key(w2.Tree().Widget(), qtcore.Key_2, qtcore.ControlModifier)
+		if !waitUntil(func() bool {
+			return w2.IsSplit() && w2.leftPane.loadedURL == wantAlpha && w2.rightPane != nil && w2.rightPane.loadedURL == wantBeta
+		}, 3*time.Second) {
+			t.Fatalf("reopened window Ctrl+2 did not apply Alpha & Beta view: split=%v left=%q",
+				w2.IsSplit(), w2.leftPane.loadedURL)
+		}
+
+		// Pressing Apply and OK via real modal Settings dialog button clicks (inside Qt signal
+		// callbacks) must not crash when replacing active view shortcuts, and shortcuts must
+		// continue to work afterward.
+		qutetest.WhenModal(t, func(m *qtwidgets.QWidget) {
+			var applyBtn, okBtn *qtwidgets.QPushButton
+			var visit func(o *qtcore.QObject)
+			visit = func(o *qtcore.QObject) {
+				if box := qtwidgets.QDialogButtonBoxCast(o); box != nil {
+					applyBtn = box.Button(qtwidgets.QDialogButtonBoxApply)
+					okBtn = box.Button(qtwidgets.QDialogButtonBoxOk)
+				}
+				for _, c := range o.Children() {
+					visit(c)
+				}
+			}
+			visit(m.AsQObject())
+			if applyBtn == nil || okBtn == nil {
+				t.Errorf("Settings dialog missing Apply or OK button")
+				return
+			}
+			qutetest.Click(applyBtn)
+			qutetest.Wait(20)
+			qutetest.Click(okBtn)
+		})
+		w2.showSettings()
+		qutetest.Wait(40)
+
+		w2.QMainWindow().ActivateWindow()
+		w2.Tree().Widget().SetFocus()
+		qutetest.Wait(20)
+		qutetest.Key(w2.Tree().Widget(), qtcore.Key_1, qtcore.ControlModifier)
+		if !waitUntil(func() bool {
+			return !w2.IsSplit() && w2.CurrentURL() == wantRoot
+		}, 3*time.Second) {
+			t.Fatalf("Ctrl+1 after modal Settings OK did not apply Root Single view: split=%v url=%q",
+				w2.IsSplit(), w2.CurrentURL())
+		}
+	})
+}

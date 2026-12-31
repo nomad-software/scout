@@ -76,6 +76,7 @@ type SavedView struct {
 	Split    bool   `json:"split"`
 	LeftURL  string `json:"left_url"`
 	RightURL string `json:"right_url,omitempty"`
+	Shortcut string `json:"shortcut,omitempty"`
 }
 
 // DefaultKeybindings maps every action that can have a keyboard shortcut to its
@@ -386,6 +387,7 @@ func (s *Settings) normalize() {
 			v.Name = strings.TrimSpace(v.Name)
 			v.LeftURL = strings.TrimSpace(v.LeftURL)
 			v.RightURL = strings.TrimSpace(v.RightURL)
+			v.Shortcut = strings.TrimSpace(v.Shortcut)
 			if v.Name == "" || v.LeftURL == "" {
 				continue
 			}

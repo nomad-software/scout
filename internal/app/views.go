@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nomad-software/qute/qtcore"
 	"github.com/nomad-software/qute/qtwidgets"
 	"github.com/nomad-software/scout/internal/config"
 )
@@ -38,6 +39,9 @@ func upsertSavedView(views []config.SavedView, v config.SavedView) ([]config.Sav
 	out := slices.Clone(views)
 	for i := range out {
 		if out[i].Name == v.Name {
+			if v.Shortcut == "" {
+				v.Shortcut = out[i].Shortcut
+			}
 			out[i] = v
 			return out, i
 		}
@@ -71,6 +75,7 @@ func (w *MainWindow) promptSaveView() {
 		}
 	}
 	w.cfg.SavedViews = nextViews
+	w.applyViewShortcuts()
 	w.rebuildViewsMenu()
 	if w.win.Alive() {
 		w.win.StatusBar().ShowMessageFull("Saved view \""+v.Name+"\"", 3000)
@@ -149,6 +154,13 @@ func (w *MainWindow) populateSavedViewsMenu(menu *qtwidgets.QMenu) {
 		v := view
 		label := strings.ReplaceAll(v.Name, "&", "&&")
 		act := menu.AddActionText(label)
+		if v.Shortcut != "" {
+			ks := keySequence(v.Shortcut)
+			act.SetShortcut(ks)
+			ks.Delete()
+			act.SetShortcutContext(qtcore.WidgetShortcut)
+			act.SetShortcutVisibleInContextMenu(true)
+		}
 		act.OnTriggered(func(bool) { w.ApplyView(v) })
 	}
 }

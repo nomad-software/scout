@@ -336,7 +336,7 @@ func TestSavedViewsRoundTripAndNormalization(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "scout", "settings.json")
 	cfg := Default()
 	cfg.SavedViews = []SavedView{
-		{Name: "  Work  ", Width: 1400, Height: 820, Split: true, LeftURL: "file:///home/u/a", RightURL: "file:///home/u/b"},
+		{Name: "  Work  ", Width: 1400, Height: 820, Split: true, LeftURL: "file:///home/u/a", RightURL: "file:///home/u/b", Shortcut: "  Ctrl+1  "},
 		{Name: "Single", Width: 50, Height: 10, Split: false, LeftURL: "file:///tmp", RightURL: "file:///ignored"},
 		{Name: "SplitNoRight", Width: 1200, Height: 700, Split: true, LeftURL: "file:///var"},
 		{Name: "   ", Width: 1000, Height: 700, LeftURL: "file:///drop-me"},
@@ -347,7 +347,7 @@ func TestSavedViewsRoundTripAndNormalization(t *testing.T) {
 		t.Fatalf("SaveTo: %v", err)
 	}
 	// Caller slice must not be mutated by SaveTo.
-	if len(cfg.SavedViews) != 5 || cfg.SavedViews[0].Name != "  Work  " {
+	if len(cfg.SavedViews) != 5 || cfg.SavedViews[0].Name != "  Work  " || cfg.SavedViews[0].Shortcut != "  Ctrl+1  " {
 		t.Errorf("SaveTo mutated caller SavedViews: %+v", cfg.SavedViews)
 	}
 
@@ -356,7 +356,7 @@ func TestSavedViewsRoundTripAndNormalization(t *testing.T) {
 		t.Fatalf("LoadFrom: %v", err)
 	}
 	want := []SavedView{
-		{Name: "Work", Width: 1400, Height: 820, Split: true, LeftURL: "file:///home/u/a", RightURL: "file:///home/u/b"},
+		{Name: "Work", Width: 1400, Height: 820, Split: true, LeftURL: "file:///home/u/a", RightURL: "file:///home/u/b", Shortcut: "Ctrl+1"},
 		{Name: "Single", Width: DefaultWindowWidth, Height: DefaultWindowHeight, Split: false, LeftURL: "file:///tmp", RightURL: ""},
 		{Name: "SplitNoRight", Width: 1200, Height: 700, Split: true, LeftURL: "file:///var", RightURL: "file:///var"},
 	}

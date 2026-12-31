@@ -102,8 +102,8 @@ Open Settings from the toolbar or with `Ctrl+,`:
   commands.
 - **Views**: Save the current window layout (window size, split status, and pane
   locations) as named views, reorder them, or delete them.
-- **Keyboard Shortcuts**: Rebind or clear any shortcut, with automatic clash
-  validation and **Restore Defaults**.
+- **Keyboard Shortcuts**: Rebind or clear any action or saved view shortcut,
+  with automatic clash validation and **Restore Defaults**.
 
 ## Requirements
 

@@ -70,11 +70,13 @@ type settingsDialog struct {
 	viewsTable       *qtwidgets.QTableWidget
 	savedViews       []config.SavedView
 	refreshViews     func(selectRow int)
-	theme            *qtwidgets.QComboBox
-	showToolbar      *qtwidgets.QCheckBox
-	shortcutEdits    map[string]*qtwidgets.QKeySequenceEdit
-	restoreShortcuts *qtwidgets.QPushButton
-	apply            func() bool
+	theme             *qtwidgets.QComboBox
+	showToolbar       *qtwidgets.QCheckBox
+	shortcutEdits     map[string]*qtwidgets.QKeySequenceEdit
+	viewShortcutEdits map[string]*qtwidgets.QKeySequenceEdit
+	syncViewShortcuts func()
+	restoreShortcuts  *qtwidgets.QPushButton
+	apply             func() bool
 }
 
 func selectedTableRow(table *qtwidgets.QTableWidget, count int) int {
@@ -635,6 +637,9 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 			viewsTable.SetCurrentCell(-1, -1)
 		}
 		updateViewButtons()
+		if s.syncViewShortcuts != nil {
+			s.syncViewShortcuts()
+		}
 	}
 	s.refreshViews(-1)
 
@@ -690,7 +695,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	root.AddWidget(buttons)
 
 	s.apply = func() bool {
-		bindings, clashes := readKeys()
+		bindings, viewKeys, clashes := readKeys()
 		if len(clashes) > 0 {
 			s.tabs.SetCurrentWidget(keysPage)
 			qtwidgets.QMessageBoxWarning(dlg, desktop.DisplayName, "These shortcuts are used by more than one action:\n\n"+
@@ -742,7 +747,13 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 		}
 		nextCfg.View.Columns = cols
 		nextCfg.View.ColumnAlignments = aligns
-		nextCfg.SavedViews = slices.Clone(s.savedViews)
+		nextViews := slices.Clone(s.savedViews)
+		for i := range nextViews {
+			if i < len(viewKeys) {
+				nextViews[i].Shortcut = viewKeys[i]
+			}
+		}
+		nextCfg.SavedViews = slices.Clone(nextViews)
 		nextCfg.CustomActions = slices.Clone(s.customActions)
 		nextCfg.Keybindings = bindings
 
@@ -757,6 +768,7 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 				return false
 			}
 		}
+		s.savedViews = nextViews
 		w.cfgLoadFailed = false
 		w.cfg = nextCfg
 
@@ -805,9 +817,9 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 }
 
 // shortcutsTab builds the Settings dialog's Keyboard Shortcuts page. read
-// returns the shortcuts as edited, in Qt's portable text, with any that
-// more than one action has.
-func (w *MainWindow) shortcutsTab(s *settingsDialog) (page *qtwidgets.QWidget, read func() (map[string]string, []string)) {
+// returns the built-in action shortcuts, the saved view shortcuts (aligned
+// with s.savedViews), and any shortcuts used by more than one item.
+func (w *MainWindow) shortcutsTab(s *settingsDialog) (page *qtwidgets.QWidget, read func() (map[string]string, []string, []string)) {
 	page = qtwidgets.NewQWidget(nil)
 	outer := qtwidgets.NewQVBoxLayout(page)
 	note := qtwidgets.NewQLabelWithText("Click a shortcut and press the new keys. Clear it to leave the action without one.", nil)
@@ -821,11 +833,13 @@ func (w *MainWindow) shortcutsTab(s *settingsDialog) (page *qtwidgets.QWidget, r
 		return qtcore.QSize{Width: 320, Height: 200}
 	})
 	inner := qtwidgets.NewQWidget(nil)
-	form := qtwidgets.NewQFormLayout(inner)
+	innerLay := qtwidgets.NewQVBoxLayout(inner)
+
+	actionsBox, form := settingsSection(innerLay, "Actions")
 	s.shortcutEdits = make(map[string]*qtwidgets.QKeySequenceEdit, len(shortcutSpecs))
 	edits := make([]*qtwidgets.QKeySequenceEdit, len(shortcutSpecs))
 	for i, spec := range shortcutSpecs {
-		e := qtwidgets.NewQKeySequenceEdit(inner)
+		e := qtwidgets.NewQKeySequenceEdit(actionsBox)
 		e.SetObjectName("shortcut_" + spec.id)
 		e.SetClearButtonEnabled(true)
 		ks := keySequence(w.cfg.Keybindings[spec.id])
@@ -838,6 +852,57 @@ func (w *MainWindow) shortcutsTab(s *settingsDialog) (page *qtwidgets.QWidget, r
 		s.shortcutEdits[spec.id] = e
 		form.AddRowText(spec.label+":", e)
 	}
+
+	viewsBox, viewsForm := settingsSection(innerLay, "Views")
+	viewsBox.SetObjectName("settingsViewShortcutsGroup")
+	innerLay.AddStretch()
+
+	var viewEdits []*qtwidgets.QKeySequenceEdit
+	s.syncViewShortcuts = func() {
+		edited := make(map[string]string, len(s.viewShortcutEdits))
+		for name, e := range s.viewShortcutEdits {
+			if e.Alive() {
+				ks := e.KeySequence()
+				edited[name] = ks.ToString()
+				ks.Delete()
+			}
+		}
+		for i := range s.savedViews {
+			if seq, ok := edited[s.savedViews[i].Name]; ok {
+				s.savedViews[i].Shortcut = seq
+			}
+		}
+
+		for viewsForm.RowCount() > 0 {
+			viewsForm.RemoveRow(0)
+		}
+		viewEdits = viewEdits[:0]
+		s.viewShortcutEdits = make(map[string]*qtwidgets.QKeySequenceEdit, len(s.savedViews))
+
+		if len(s.savedViews) == 0 {
+			empty := qtwidgets.NewQLabelWithText("No saved views.", viewsBox)
+			empty.SetObjectName("settingsViewShortcutsEmpty")
+			empty.SetEnabled(false)
+			viewsForm.AddRowWidget(empty)
+			return
+		}
+
+		for i, v := range s.savedViews {
+			e := qtwidgets.NewQKeySequenceEdit(viewsBox)
+			e.SetObjectName(fmt.Sprintf("shortcut_view_%d", i))
+			e.SetClearButtonEnabled(true)
+			ks := keySequence(v.Shortcut)
+			e.SetKeySequence(ks)
+			ks.Delete()
+			e.SetMaximumSequenceLength(1)
+			viewEdits = append(viewEdits, e)
+			s.viewShortcutEdits[v.Name] = e
+			label := strings.ReplaceAll(v.Name, "&", "&&") + ":"
+			viewsForm.AddRowText(label, e)
+		}
+	}
+	s.syncViewShortcuts()
+
 	scroll.SetWidget(inner)
 	outer.AddWidgetFull(scroll, 1, 0)
 
@@ -849,6 +914,9 @@ func (w *MainWindow) shortcutsTab(s *settingsDialog) (page *qtwidgets.QWidget, r
 			edits[i].SetKeySequence(ks)
 			ks.Delete()
 		}
+		for _, e := range viewEdits {
+			e.Clear()
+		}
 	})
 	s.restoreShortcuts = defaults
 	row := qtwidgets.NewQHBoxLayout(nil)
@@ -856,28 +924,46 @@ func (w *MainWindow) shortcutsTab(s *settingsDialog) (page *qtwidgets.QWidget, r
 	row.AddWidget(defaults)
 	outer.AddLayout(row)
 
-	read = func() (map[string]string, []string) {
+	read = func() (map[string]string, []string, []string) {
 		out := make(map[string]string, len(shortcutSpecs))
+		all := make(map[string]string, len(shortcutSpecs)+len(viewEdits))
 		for i, spec := range shortcutSpecs {
 			ks := edits[i].KeySequence()
-			out[spec.id] = ks.ToString()
+			seq := ks.ToString()
 			ks.Delete()
+			out[spec.id] = seq
+			all[spec.id] = seq
+		}
+		viewKeys := make([]string, len(viewEdits))
+		viewLabels := make(map[string]string, len(viewEdits))
+		for i, e := range viewEdits {
+			ks := e.KeySequence()
+			seq := ks.ToString()
+			ks.Delete()
+			viewKeys[i] = seq
+			id := fmt.Sprintf("view:%d", i)
+			all[id] = seq
+			if i < len(s.savedViews) {
+				viewLabels[id] = "View: " + s.savedViews[i].Name
+			}
 		}
 		var clashes []string
-		for _, c := range config.Clashes(out) {
-			clashes = append(clashes, labelClash(c))
+		for _, c := range config.Clashes(all) {
+			clashes = append(clashes, labelClash(c, viewLabels))
 		}
-		return out, clashes
+		return out, viewKeys, clashes
 	}
 	return page, read
 }
 
 // labelClash describes a clash with the actions' labels: "Ctrl+C: Copy, Cut".
-func labelClash(clash config.Clash) string {
+func labelClash(clash config.Clash, extraLabels map[string]string) string {
 	labels := make([]string, 0, len(clash.Actions))
 	for _, id := range clash.Actions {
 		label := id
-		if i := slices.IndexFunc(shortcutSpecs, func(s shortcutSpec) bool { return s.id == id }); i >= 0 {
+		if extra, ok := extraLabels[id]; ok {
+			label = extra
+		} else if i := slices.IndexFunc(shortcutSpecs, func(s shortcutSpec) bool { return s.id == id }); i >= 0 {
 			label = shortcutSpecs[i].label
 		}
 		labels = append(labels, label)

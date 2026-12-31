@@ -34,8 +34,9 @@ type MainWindow struct {
 	win          *qtwidgets.QMainWindow
 	toolbar      *qtwidgets.QToolBar
 	viewsMenu    *qtwidgets.QMenu
-	acts         map[string]*qtgui.QAction
-	shortcuts    map[string]*qtgui.QShortcut
+	acts          map[string]*qtgui.QAction
+	shortcuts     map[string]*qtgui.QShortcut
+	viewShortcuts []*qtgui.QShortcut
 	splitter     *qtwidgets.QSplitter
 	paneSplitter *qtwidgets.QSplitter
 	placesMod    *kiofilewidgets.KFilePlacesModel
@@ -694,9 +695,36 @@ func (w *MainWindow) applyShortcuts() {
 		sc.SetKey(ks)
 		ks.Delete()
 	}
+	w.applyViewShortcuts()
 	w.forEachPane(func(p *filePane) {
 		p.applyShortcuts(w.cfg.Keybindings)
 	})
+}
+
+func (w *MainWindow) applyViewShortcuts() {
+	for _, sc := range w.viewShortcuts {
+		if sc.Alive() {
+			sc.SetEnabled(false)
+			empty := keySequence("")
+			sc.SetKey(empty)
+			empty.Delete()
+			sc.DeleteLater()
+		}
+	}
+	w.viewShortcuts = nil
+	for _, view := range w.cfg.SavedViews {
+		if view.Shortcut == "" {
+			continue
+		}
+		v := view
+		sc := qtgui.NewQShortcut(w.win)
+		sc.SetContext(qtcore.WindowShortcut)
+		ks := keySequence(v.Shortcut)
+		sc.SetKey(ks)
+		ks.Delete()
+		sc.OnActivated(func() { w.ApplyView(v) })
+		w.viewShortcuts = append(w.viewShortcuts, sc)
+	}
 }
 
 // Refresh reloads the open pane(s) and refreshes free space.
