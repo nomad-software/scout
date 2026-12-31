@@ -93,6 +93,9 @@ func BuildCustomCommand(command string, paths, urls []string, dirPath string) (s
 // RunCustomAction executes act asynchronously against items (or dirURL when
 // items is empty) with working directory set to the target directory.
 func RunCustomAction(act config.CustomAction, items []*kiocore.KFileItem, dirURL string, onError func(string)) {
+	if strings.TrimSpace(act.Command) == "" {
+		return
+	}
 	var paths, urls []string
 	for _, it := range items {
 		if it == nil || it.IsNull() {

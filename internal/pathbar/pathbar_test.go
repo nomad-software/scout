@@ -488,5 +488,19 @@ func TestPathBarActiveHighlightAndInteract(t *testing.T) {
 		if interacted <= before {
 			t.Errorf("clicking empty viewport area did not trigger OnInteract")
 		}
+
+		// Segments on empty string returns nil.
+		if segs := Segments(""); segs != nil {
+			t.Errorf("Segments('') = %+v, want nil", segs)
+		}
+
+		// Methods called after widget destruction must safely no-op.
+		pb2 := New(nil, nil)
+		pb2.Widget().Delete()
+		pb2.SetURL("file:///tmp")
+		pb2.SetEditing(true)
+		pb2.SetEditShortcutHint("Ctrl+L")
+		pb2.RefreshPalette()
+		pb2.rebuildCrumbs()
 	})
 }

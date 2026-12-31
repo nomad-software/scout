@@ -318,6 +318,7 @@ func buildRenameSteps(plan BatchRenamePlan) []renameStep {
 			if !occupied[m.dstURL] && !hasPendingDescendant(m.srcURL, pending) {
 				steps = append(steps, renameStep{fromURL: m.srcURL, dstURL: m.dstURL, newName: m.newName})
 				delete(occupied, m.srcURL)
+				occupied[m.dstURL] = true
 				progressed = true
 			} else {
 				next = append(next, m)

@@ -254,3 +254,43 @@ func TestWalkSymlinkedRootAndScoreTiers(t *testing.T) {
 		t.Errorf("score tier inversion: exact=%d prefix=%d mid=%d path=%d", exact, prefix, mid, pathOnly)
 	}
 }
+
+func TestWalkSortTieBreakersUnreadableAndPruning(t *testing.T) {
+	root := t.TempDir()
+	// Create enough matches to trigger the len(results) >= maxResults*2 pruning path.
+	for _, name := range []string{"foo_b.txt", "foo_a.txt", "foo_cc.txt", "foo_d.txt", "foo_ee.txt", "foo_f.txt"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if os.Geteuid() != 0 {
+		locked := filepath.Join(root, "locked_foo")
+		if err := os.Mkdir(locked, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	}
+
+	p := Walk(context.Background(), Options{
+		RootDir:    root,
+		Query:      "foo",
+		MaxDepth:   3,
+		MaxResults: 2,
+	}, nil)
+	if !p.Done || !p.Truncated || len(p.Results) != 2 {
+		t.Fatalf("pruned Walk = %+v, want Done/Truncated len=2", p)
+	}
+	if p.Results[0].Name != "foo_a.txt" || p.Results[1].Name != "foo_b.txt" {
+		t.Errorf("tie-breaker order = [%s, %s], want [foo_a.txt, foo_b.txt]", p.Results[0].Name, p.Results[1].Name)
+	}
+
+	// Verify sortResults tie-breaks by name length when score and depth are equal.
+	rs := []Result{
+		{Name: "abcdef", RelPath: "abcdef", Score: 100, Depth: 1},
+		{Name: "abc", RelPath: "abc", Score: 100, Depth: 1},
+	}
+	sortResults(rs)
+	if rs[0].Name != "abc" {
+		t.Errorf("sortResults length tie-breaker = %+v, want abc first", rs)
+	}
+}

@@ -480,6 +480,14 @@ func TestBatchRenameCycleExecutionAndStagingFailure(t *testing.T) {
 }
 
 func TestOpenURLQueryFreeSpaceAndCustomActionError(t *testing.T) {
+	fakeHome := t.TempDir()
+	xdgData := filepath.Join(fakeHome, ".local", "share")
+	if err := os.MkdirAll(xdgData, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("XDG_DATA_HOME", xdgData)
+
 	root := t.TempDir()
 	rootURL := bridge.NormalizeLocationURL(root)
 
@@ -511,5 +519,126 @@ func TestOpenURLQueryFreeSpaceAndCustomActionError(t *testing.T) {
 		} else if !strings.Contains(gotErr, "FailTest:") {
 			t.Errorf("RunCustomAction error = %q, want prefix FailTest:", gotErr)
 		}
+
+		// Empty command in RunCustomAction is a no-op; empty Target defaults to "all".
+		RunCustomAction(config.CustomAction{Name: "Noop", Command: "   "}, nil, rootURL, func(msg string) {
+			t.Errorf("empty command should not invoke onError: %s", msg)
+		})
+		if !CustomActionMatches(config.CustomAction{Name: "Default", Command: "true"}, nil) {
+			t.Errorf("CustomActionMatches with empty target should default to all")
+		}
+
+		// Non-local URLs and nil items in RunCustomAction fall back to raw URL.
+		remoteMarker := filepath.Join(root, "remote.txt")
+		remoteItem := kiocore.NewKFileItemWithUrl("sftp://example.com/dir/f.txt")
+		defer remoteItem.Delete()
+		RunCustomAction(config.CustomAction{
+			Name:    "RemoteURL",
+			Command: `printf '%s' %f > ` + shellQuote(remoteMarker),
+			Target:  config.CustomActionAll,
+		}, []*kiocore.KFileItem{nil, remoteItem}, "sftp://example.com/dir", nil)
+		if !waitUntil(func() bool {
+			data, err := os.ReadFile(remoteMarker)
+			return err == nil && len(data) > 0
+		}, 5*time.Second) {
+			t.Errorf("RunCustomAction on remote URL did not produce marker")
+		}
+
+		// QueryFreeSpace on a nonexistent path fails with ok=false.
+		badSpaceDone := false
+		badSpaceOK := true
+		QueryFreeSpace(bridge.NormalizeLocationURL(filepath.Join(root, "does-not-exist-dir")), func(_, _ uint64, ok bool) {
+			badSpaceOK, badSpaceDone = ok, true
+		})
+		if !waitUntil(func() bool { return badSpaceDone }, 5*time.Second) {
+			t.Errorf("QueryFreeSpace(nonexistent) timed out")
+		} else if badSpaceOK {
+			t.Errorf("QueryFreeSpace(nonexistent) = ok=true, want false")
+		}
+
+		// CreateFolder / CreateEmptyFile / Rename error paths and JoinChildURL invalid URL fallback.
+		if got := JoinChildURL("://bad\x7f", "child"); !strings.HasSuffix(got, "/child") {
+			t.Errorf("JoinChildURL(bad) = %q", got)
+		}
+		if job := Rename("", "foo", nil, func(_ string, errMsg string) {
+			if errMsg == "" {
+				t.Errorf("Rename(empty oldURL) expected error")
+			}
+		}); job != nil {
+			t.Errorf("Rename(empty oldURL) returned non-nil job")
+		}
+		// Creating duplicate folder returns KIO error.
+		existDir := filepath.Join(root, "already")
+		_ = os.Mkdir(existDir, 0o755)
+		dupDone := false
+		var dupErr string
+		CreateFolder(rootURL, "already", func(_, errMsg string) {
+			dupErr, dupDone = errMsg, true
+		})
+		if !waitUntil(func() bool { return dupDone }, 5*time.Second) || dupErr == "" {
+			t.Errorf("CreateFolder(existing) = (done=%v, err=%q), want error", dupDone, dupErr)
+		}
+		// Creating empty file inside nonexistent directory returns KIO error.
+		badFileDone := false
+		var badFileErr string
+		CreateEmptyFile(bridge.NormalizeLocationURL(filepath.Join(root, "no-such-dir")), "x.txt", func(_, errMsg string) {
+			badFileErr, badFileDone = errMsg, true
+		})
+		if !waitUntil(func() bool { return badFileDone }, 5*time.Second) || badFileErr == "" {
+			t.Errorf("CreateEmptyFile(missing dir) = (done=%v, err=%q), want error", badFileDone, badFileErr)
+		}
+
+		// BatchRename non-staging failure skips dependent step targeting failed source.
+		depPlan := BatchRenamePlan{
+			Entries: []BatchRenamePreview{
+				{Item: BatchRenameItem{URL: rootURL + "/absent.txt", ParentURL: rootURL, Name: "absent.txt"}, NewName: "x.txt", Changed: true},
+				{Item: BatchRenameItem{URL: rootURL + "/exist.txt", ParentURL: rootURL, Name: "exist.txt"}, NewName: "absent.txt", Changed: true},
+			},
+		}
+		_ = os.WriteFile(filepath.Join(root, "exist.txt"), []byte("ok"), 0o644)
+		depDone := false
+		var depRenamed int
+		var depErr string
+		BatchRename(depPlan, nil, func(n int, errMsg string) {
+			depRenamed, depErr, depDone = n, errMsg, true
+		})
+		if !waitUntil(func() bool { return depDone }, 5*time.Second) {
+			t.Fatalf("dependent failure BatchRename timed out")
+		}
+		if depErr == "" || depRenamed != 0 {
+			t.Errorf("dependent failure BatchRename = (renamed=%d, err=%q), want 0 and error", depRenamed, depErr)
+		}
+
+		// OpenURL on nonexistent local file invokes onError (with parentWindow == nil).
+		openErr := ""
+		OpenURL(bridge.NormalizeLocationURL(filepath.Join(root, "definitely-missing.xyz")), nil, func(msg string) {
+			openErr = msg
+		})
+		if !waitUntil(func() bool { return openErr != "" }, 5*time.Second) {
+			t.Errorf("OpenURL(missing file) did not invoke onError")
+		}
+
+		// ShowOpenWithDialog with empty URLs is a no-op; with a URL, rejecting the dialog closes cleanly.
+		ShowOpenWithDialog(nil, nil, nil)
+		win := qtwidgets.NewQWidget(nil)
+		defer win.Delete()
+		qutetest.WhenModal(t, func(m *qtwidgets.QWidget) {
+			if dlg := qtwidgets.QDialogCast(m.AsQObject()); dlg != nil {
+				dlg.Reject()
+			}
+		})
+		ShowOpenWithDialog([]string{bridge.NormalizeLocationURL(filepath.Join(root, "exist.txt"))}, win.Ptr(), nil)
+
+		// ShowProperties with empty items and empty dirURL is a no-op.
+		ShowProperties(nil, "", win.Ptr())
+
+		// Trash with parentWindow == nil exercises the Keep/Unkeep path.
+		trashTarget := filepath.Join(root, "t_nil.txt")
+		_ = os.WriteFile(trashTarget, []byte("x"), 0o644)
+		nilTrashDone := false
+		Trash([]string{bridge.NormalizeLocationURL(trashTarget)}, nil, kiocore.AskUserActionInterfaceDefaultConfirmation, func(string) {
+			nilTrashDone = true
+		})
+		waitUntil(func() bool { return nilTrashDone }, 5*time.Second)
 	})
 }

@@ -98,6 +98,12 @@ func TestBuildCustomCommand(t *testing.T) {
 		if !usesPositionalArgs(`cp "$1" "$2"`) || !usesPositionalArgs(`echo "${*}"`) || !usesPositionalArgs(`echo $2`) {
 			t.Errorf("usesPositionalArgs missed unquoted/double-quoted positional parameters")
 		}
+		if usesPositionalArgs(`echo \$1`) {
+			t.Errorf("usesPositionalArgs(escaped \\$1) = true, want false")
+		}
+		if got := shellQuoteAll(nil); got != "" {
+			t.Errorf("shellQuoteAll(nil) = %q, want empty", got)
+		}
 	})
 
 	t.Run("buildOpenWithCommand expands desktop Exec codes and flags", func(t *testing.T) {

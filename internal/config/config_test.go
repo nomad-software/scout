@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -337,6 +338,7 @@ func TestSavedViewsRoundTripAndNormalization(t *testing.T) {
 	cfg := Default()
 	cfg.SavedViews = []SavedView{
 		{Name: "  Work  ", Width: 1400, Height: 820, Split: true, LeftURL: "file:///home/u/a", RightURL: "file:///home/u/b", Shortcut: "  Ctrl+1  "},
+		{Name: "Work", Width: 800, Height: 600, Split: false, LeftURL: "file:///dup"},
 		{Name: "Single", Width: 50, Height: 10, Split: false, LeftURL: "file:///tmp", RightURL: "file:///ignored"},
 		{Name: "SplitNoRight", Width: 1200, Height: 700, Split: true, LeftURL: "file:///var"},
 		{Name: "   ", Width: 1000, Height: 700, LeftURL: "file:///drop-me"},
@@ -347,7 +349,7 @@ func TestSavedViewsRoundTripAndNormalization(t *testing.T) {
 		t.Fatalf("SaveTo: %v", err)
 	}
 	// Caller slice must not be mutated by SaveTo.
-	if len(cfg.SavedViews) != 5 || cfg.SavedViews[0].Name != "  Work  " || cfg.SavedViews[0].Shortcut != "  Ctrl+1  " {
+	if len(cfg.SavedViews) != 6 || cfg.SavedViews[0].Name != "  Work  " || cfg.SavedViews[0].Shortcut != "  Ctrl+1  " {
 		t.Errorf("SaveTo mutated caller SavedViews: %+v", cfg.SavedViews)
 	}
 
@@ -362,5 +364,50 @@ func TestSavedViewsRoundTripAndNormalization(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.SavedViews, want) {
 		t.Errorf("loaded SavedViews = %+v, want %+v", got.SavedViews, want)
+	}
+}
+
+func TestConfigNormalizeEdgeCasesAndDefaultPath(t *testing.T) {
+	p, err := DefaultPath()
+	if err != nil || !strings.HasSuffix(p, filepath.Join("scout", "settings.json")) {
+		t.Errorf("DefaultPath() = (%q, %v)", p, err)
+	}
+
+	s := Settings{
+		View: ViewSettings{
+			Columns:      []string{"size", "unknown", "size"},
+			ColumnWidths: map[string]int{"name": -5, "owner": 0, "bogus": 100},
+		},
+		SavedViews:    nil,
+		CustomActions: nil,
+		Keybindings:   map[string]string{"back": "Alt+B"},
+	}
+	s.normalize()
+	if len(s.View.Columns) != 2 || s.View.Columns[0] != "name" || s.View.Columns[1] != "size" {
+		t.Errorf("normalized Columns = %v, want [name size]", s.View.Columns)
+	}
+	if s.View.ColumnWidths["name"] != Default().View.ColumnWidths["name"] {
+		t.Errorf("normalized name width = %d", s.View.ColumnWidths["name"])
+	}
+	if _, ok := s.View.ColumnWidths["owner"]; ok {
+		t.Errorf("zero-width non-default column 'owner' should be dropped")
+	}
+	if _, ok := s.View.ColumnWidths["bogus"]; ok {
+		t.Errorf("invalid column width 'bogus' should be dropped")
+	}
+	if s.SavedViews == nil || s.CustomActions == nil {
+		t.Errorf("nil slices should normalize to empty non-nil slices")
+	}
+	if s.Keybindings["back"] != "Alt+B" || s.Keybindings["refresh"] != DefaultKeybindings["refresh"] {
+		t.Errorf("normalized Keybindings = %+v", s.Keybindings)
+	}
+
+	// SaveTo error when parent path is a regular file.
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveTo(filepath.Join(blocker, "settings.json"), Default()); err == nil {
+		t.Errorf("SaveTo under a regular file succeeded, want error")
 	}
 }

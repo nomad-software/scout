@@ -674,6 +674,7 @@ func (w *MainWindow) wireShortcuts() {
 				p.startRecursiveSearch()
 			}
 		})
+		w.scheduleSave()
 	})
 	bind("toggle_toolbar", func() {
 		w.cfg.UI.ShowToolbar = !w.cfg.UI.ShowToolbar

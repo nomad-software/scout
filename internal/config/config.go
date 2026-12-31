@@ -383,14 +383,16 @@ func (s *Settings) normalize() {
 	}
 	if len(s.SavedViews) > 0 {
 		cleaned := make([]SavedView, 0, len(s.SavedViews))
+		seen := make(map[string]bool, len(s.SavedViews))
 		for _, v := range s.SavedViews {
 			v.Name = strings.TrimSpace(v.Name)
 			v.LeftURL = strings.TrimSpace(v.LeftURL)
 			v.RightURL = strings.TrimSpace(v.RightURL)
 			v.Shortcut = strings.TrimSpace(v.Shortcut)
-			if v.Name == "" || v.LeftURL == "" {
+			if v.Name == "" || v.LeftURL == "" || seen[v.Name] {
 				continue
 			}
+			seen[v.Name] = true
 			if v.Width < MinWindowWidth {
 				v.Width = def.Window.Width
 			}

@@ -944,6 +944,11 @@ func (ft *FileTree) StartRename() bool {
 	return true
 }
 
+// Cleanup releases native state held by FileTree before its widget is destroyed.
+func (ft *FileTree) Cleanup() {
+	ft.clearRenaming()
+}
+
 func (ft *FileTree) clearRenaming() {
 	ft.renaming = false
 	if ft.delegate != nil {
@@ -1523,9 +1528,6 @@ func (ft *FileTree) wireSignals() {
 
 	if sel := ft.view.SelectionModel(); sel != nil {
 		sel.OnSelectionChanged(func(*qtcore.QItemSelection, *qtcore.QItemSelection) {
-			if ft.renaming {
-				return
-			}
 			ft.emitStatus()
 		})
 	}
@@ -1760,7 +1762,7 @@ func isSelfOrDescendantDrop(md *qtcore.QMimeData, destDirURL string) bool {
 }
 
 func (ft *FileTree) emitStatus() {
-	if ft.onStatus == nil || !ft.view.Alive() || !ft.qtProxy.Alive() || !ft.dirModel.Alive() || !ft.display.Alive() {
+	if ft.renaming || ft.onStatus == nil || !ft.view.Alive() || !ft.qtProxy.Alive() || !ft.dirModel.Alive() || !ft.display.Alive() {
 		return
 	}
 	ft.onStatus(ft.Status())

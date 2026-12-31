@@ -148,7 +148,7 @@ func (w *MainWindow) populateSelectionContextMenu(p *filePane, menu *qtwidgets.Q
 	copyAct.OnTriggered(func(bool) { ops.CopyToClipboard(urls, false) })
 
 	pasteTarget := defaultDirURL
-	isSingleFolder := len(items) == 1 && items[0].IsDir()
+	isSingleFolder := len(items) == 1 && items[0] != nil && !items[0].IsNull() && items[0].IsDir()
 	if isSingleFolder {
 		pasteTarget = items[0].Url()
 	}
@@ -299,7 +299,7 @@ func (w *MainWindow) appendCustomActions(menu *qtwidgets.QMenu, items []*kiocore
 	menu.AddSeparator()
 	for _, act := range matching {
 		a := act
-		menuAct := menu.AddActionText(a.Name)
+		menuAct := menu.AddActionText(strings.ReplaceAll(a.Name, "&", "&&"))
 		menuAct.OnTriggered(func(bool) {
 			ops.RunCustomAction(a, items, dirURL, w.showError)
 		})

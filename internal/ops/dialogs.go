@@ -34,12 +34,7 @@ func ShowOpenWithDialog(urls []string, parentWindow unsafe.Pointer, onError func
 	kDlg := kiowidgets.NewKOpenWithDialogWithUrls(urls, parentWindow)
 	qDlg := qtwidgets.QDialogFromPtr(kDlg.Ptr(), qtcore.Borrowed)
 	defer func() {
-		if !kDlg.Alive() {
-			return
-		}
-		if parentWindow == nil {
-			kDlg.Delete()
-		} else {
+		if kDlg.Alive() {
 			qDlg.DeleteLater()
 		}
 	}()

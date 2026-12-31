@@ -24,6 +24,7 @@ func TestFormatTime(t *testing.T) {
 		// Standard Qt/Unicode date tokens
 		{"yyyy-MM-dd HH:mm:ss", "2026-12-05 19:08:09"},
 		{"yyyy-MM-dd 100%", "2026-12-05 100%"},
+		{"%q yyyy", "%q 2026"},
 		{"dd/MM/yyyy HH:mm", "05/12/2026 19:08"},
 		{"DD/MM/YYYY h:mm AP", "05/12/2026 7:08 PM"},
 		{"d MMM yyyy hh:mm:ss ap", "5 Dec 2026 07:08:09 pm"},

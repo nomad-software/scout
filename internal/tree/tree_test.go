@@ -1181,8 +1181,167 @@ func TestFileTreeScrollFullViewportRepaint(t *testing.T) {
 		secondIdx.Delete()
 		rootIdx.Delete()
 
-		// Reload on an unloaded tree is a safe no-op.
+		// Reload on an unloaded tree is a safe no-op; FocusFirstItem on empty dir is safe.
 		emptyTree := New(win, config.Default().View)
 		emptyTree.Reload()
+		emptyTree.FocusFirstItem()
+		emptyTree.Cleanup()
+
+		// Exercise displayProxy/delegate edge cases: ToolTipRole, FontRole on Permissions,
+		// invalid SetData, TargetDirURL with folder vs empty selection, dropTargetURL,
+		// isSelfOrDescendantDrop, isOnBranchDisclosure, and Cleanup while renaming.
+		dirRoot := t.TempDir()
+		subDir := filepath.Join(dirRoot, "folder")
+		_ = os.Mkdir(subDir, 0o755)
+		zeroFile := filepath.Join(dirRoot, "zero.txt")
+		_ = os.WriteFile(zeroFile, nil, 0o644)
+		dirRootURL := bridge.NormalizeLocationURL(dirRoot)
+		subDirURL := bridge.NormalizeLocationURL(subDir)
+
+		ft2 := New(win, config.Default().View)
+		ft2.Widget().Resize(640, 300)
+		ft2.Widget().Show()
+		ft2.OpenURL(dirRootURL)
+		deadline2 := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline2) && ft2.RowCount() != 2 {
+			qutetest.Wait(20)
+		}
+		if ft2.RowCount() != 2 {
+			t.Fatalf("ft2 RowCount = %d, want 2", ft2.RowCount())
+		}
+
+		rIdx := qtcore.NewQModelIndex()
+		defer rIdx.Delete()
+		folderIdx := ft2.display.Index(0, 0, rIdx)
+		fileIdx := ft2.display.Index(1, 0, rIdx)
+		permIdx := ft2.display.Index(1, int(kiowidgets.KDirModelPermissions), rIdx)
+		defer folderIdx.Delete()
+		defer fileIdx.Delete()
+		defer permIdx.Delete()
+
+		// ToolTipRole suppressed on both Data and HeaderData; FontRole returns fixed font on Permissions.
+		if tt := ft2.display.Data(fileIdx, int(qtcore.ToolTipRole)); tt.IsValid() {
+			t.Errorf("Data(ToolTipRole) should be invalid")
+		}
+		if htt := ft2.display.HeaderData(0, qtcore.Horizontal, int(qtcore.ToolTipRole)); htt.IsValid() {
+			t.Errorf("HeaderData(ToolTipRole) should be invalid")
+		}
+		if fnt := ft2.display.Data(permIdx, int(qtcore.FontRole)); !fnt.IsValid() {
+			t.Errorf("Data(Permissions, FontRole) should return valid fixed font")
+		}
+		// SetData with non-EditRole delegates to Super and returns false.
+		nonEditV := qtcore.NewQVariantOf("x")
+		if ft2.display.SetData(fileIdx, nonEditV, int(qtcore.DisplayRole)) {
+			t.Errorf("SetData(DisplayRole) = true, want false")
+		}
+		nonEditV.Delete()
+
+		// TargetDirURL for empty selection, single folder, and single file.
+		ft2.Widget().ClearSelection()
+		if got := ft2.TargetDirURL(); got != dirRootURL {
+			t.Errorf("TargetDirURL(empty) = %q, want %q", got, dirRootURL)
+		}
+		sel2 := ft2.Widget().SelectionModel()
+		sel2.SetCurrentIndex(folderIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		if got := ft2.TargetDirURL(); got != subDirURL {
+			t.Errorf("TargetDirURL(folder) = %q, want %q", got, subDirURL)
+		}
+
+		// dropTargetURL on folder, file, and empty space.
+		if got := ft2.dropTargetURL(ft2.Widget().VisualRect(folderIdx).Center()); got != subDirURL {
+			t.Errorf("dropTargetURL(folder) = %q, want %q", got, subDirURL)
+		}
+		if got := bridge.NormalizeLocationURL(ft2.dropTargetURL(ft2.Widget().VisualRect(fileIdx).Center())); got != dirRootURL {
+			t.Errorf("dropTargetURL(file) = %q, want %q", got, dirRootURL)
+		}
+		if got := ft2.dropTargetURL(qtcore.QPoint{X: 10, Y: ft2.Widget().Viewport().Height() - 5}); got != dirRootURL {
+			t.Errorf("dropTargetURL(empty) = %q, want %q", got, dirRootURL)
+		}
+
+		// isSelfOrDescendantDrop edge cases.
+		if isSelfOrDescendantDrop(nil, dirRootURL) {
+			t.Errorf("isSelfOrDescendantDrop(nil) = true, want false")
+		}
+		md := qtcore.NewQMimeData()
+		uSub := qtcore.NewQUrlWithUrl(subDirURL)
+		md.SetUrls([]*qtcore.QUrl{uSub})
+		uSub.Delete()
+		if isSelfOrDescendantDrop(md, "") {
+			t.Errorf("isSelfOrDescendantDrop(empty dest) = true, want false")
+		}
+		if !isSelfOrDescendantDrop(md, subDirURL) || !isSelfOrDescendantDrop(md, subDirURL+"/child") {
+			t.Errorf("isSelfOrDescendantDrop missed self or descendant")
+		}
+		if isSelfOrDescendantDrop(md, dirRootURL) {
+			t.Errorf("isSelfOrDescendantDrop falsely rejected parent dir")
+		}
+		md.Delete()
+
+		// isOnBranchDisclosure edge cases (outside Name column, empty space, leaf, RTL).
+		if ft2.isOnBranchDisclosure(qtcore.QPoint{X: ft2.Widget().Width() - 5, Y: 5}) {
+			t.Errorf("isOnBranchDisclosure on far right column = true")
+		}
+		if ft2.isOnBranchDisclosure(qtcore.QPoint{X: 5, Y: ft2.Widget().Viewport().Height() - 5}) {
+			t.Errorf("isOnBranchDisclosure on empty space = true")
+		}
+		if ft2.isOnBranchDisclosure(ft2.Widget().VisualRect(fileIdx).Center()) {
+			t.Errorf("isOnBranchDisclosure on leaf file = true")
+		}
+
+		// StartRename on row 0 (top-edge clamping in UpdateEditorGeometry) then Cleanup.
+		sel2.SetCurrentIndex(folderIdx, qtcore.QItemSelectionModelClearAndSelect|qtcore.QItemSelectionModelRows)
+		if !ft2.StartRename() {
+			t.Errorf("StartRename on folder failed")
+		}
+		qutetest.Wait(20)
+		ft2.Cleanup()
+
+		// Exercise header signals: trailingCol sort revert, trailingCol width revert,
+		// moving trailingCol back to last, and resizing last visible data column.
+		hdr2 := ft2.Widget().Header()
+		hdr2.SetSortIndicator(trailingCol, qtcore.DescendingOrder)
+		if hdr2.SortIndicatorSection() == trailingCol {
+			t.Errorf("trailingCol should not stay as active sort indicator")
+		}
+		ft2.Widget().SetColumnWidth(trailingCol, 99)
+		if got := ft2.Widget().ColumnWidth(trailingCol); got != ft2.TrailingWidth() {
+			t.Errorf("trailingCol width after resize = %d, want %d", got, ft2.TrailingWidth())
+		}
+		hdr2.MoveSection(hdr2.VisualIndex(trailingCol), 1)
+		if got := hdr2.VisualIndex(trailingCol); got != hdr2.Count()-1 {
+			t.Errorf("trailingCol visual index after move = %d, want %d", got, hdr2.Count()-1)
+		}
+		// Resize last visible data column (Permissions -> nextVisibleColumn == -1 -> fitNameColumn).
+		ft2.Widget().SetColumnWidth(int(kiowidgets.KDirModelPermissions), 140)
+
+		// Exercise context menu signal on item and empty space.
+		ctxCount := 0
+		var ctxItem *kiocore.KFileItem
+		ft2.OnContextMenu(func(_ qtcore.QPoint, clicked *kiocore.KFileItem) {
+			ctxCount++
+			ctxItem = clicked
+		})
+		ft2.Widget().ClearSelection()
+		ft2.Widget().EmitCustomContextMenuRequested(ft2.Widget().VisualRect(fileIdx).Center())
+		if ctxCount != 1 || ctxItem == nil || ctxItem.Name() != "zero.txt" {
+			t.Errorf("context menu on item = (count=%d item=%v)", ctxCount, ctxItem)
+		}
+		ft2.Widget().EmitCustomContextMenuRequested(qtcore.QPoint{X: 10, Y: ft2.Widget().Viewport().Height() - 5})
+		if ctxCount != 2 || ctxItem != nil {
+			t.Errorf("context menu on empty space = (count=%d item=%v)", ctxCount, ctxItem)
+		}
+
+		// Exercise RTL branch disclosure check on an expandable folder.
+		_ = os.WriteFile(filepath.Join(subDir, "nested.txt"), []byte("x"), 0o644)
+		ft2.Widget().SetLayoutDirection(qtcore.RightToLeft)
+		_ = ft2.isOnBranchDisclosure(ft2.Widget().VisualRect(folderIdx).Center())
+		ft2.Widget().SetLayoutDirection(qtcore.LeftToRight)
+
+		// displayProxy with nil source model returns ColumnCount 0.
+		orphan := &displayProxy{}
+		qtcore.NewQIdentityProxyModelWith(orphan, win)
+		if got := orphan.ColumnCount(rIdx); got != 0 {
+			t.Errorf("orphan ColumnCount = %d, want 0", got)
+		}
 	})
 }

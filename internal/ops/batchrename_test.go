@@ -443,4 +443,56 @@ func TestBatchRenameNestedChainCycleErroredTargetAndLongName(t *testing.T) {
 	if csLit.Entries[0].NewName != "b_a_a.txt" {
 		t.Errorf("case-sensitive literal replace-first = %q, want b_a_a.txt", csLit.Entries[0].NewName)
 	}
+
+	// 8. Additional edge cases: empty Search, case-insensitive literal ReplaceAll & no-match,
+	//    parentURLOf edge cases, and cycle staging avoiding a scheduled dstURL named .scout-batch-rename-1.
+	emptyPlan := PlanBatchRename([]BatchRenameItem{{URL: "file:///d/a", Name: "a"}}, BatchRenameOptions{Search: ""})
+	if emptyPlan.ChangedCount != 0 || emptyPlan.ErrorCount != 0 {
+		t.Errorf("empty search plan = %+v", emptyPlan)
+	}
+	ciAll := PlanBatchRename([]BatchRenameItem{
+		{URL: "file:///d/AaA.txt", ParentURL: "file:///d", Name: "AaA.txt"},
+		{URL: "file:///d/zzz.txt", ParentURL: "file:///d", Name: "zzz.txt"},
+	}, BatchRenameOptions{Search: "a", Replace: "b", UseRegex: false, CaseSensitive: false, ReplaceAll: true})
+	if ciAll.Entries[0].NewName != "bbb.txt" || ciAll.Entries[1].NewName != "zzz.txt" {
+		t.Errorf("ci literal replace-all = %+v", ciAll.Entries)
+	}
+	ciNone := PlanBatchRename([]BatchRenameItem{
+		{URL: "file:///d/zzz.txt", ParentURL: "file:///d", Name: "zzz.txt"},
+	}, BatchRenameOptions{Search: "a", Replace: "b", UseRegex: false, CaseSensitive: false, ReplaceAll: false})
+	if ciNone.Entries[0].NewName != "zzz.txt" {
+		t.Errorf("ci literal no-match = %+v", ciNone.Entries)
+	}
+	if got := parentURLOf(""); got != "" {
+		t.Errorf("parentURLOf('') = %q, want empty", got)
+	}
+	if got := parentURLOf("sftp://host"); got != "" {
+		t.Errorf("parentURLOf(sftp://host) = %q, want empty", got)
+	}
+	if got := parentURLOf("file:///"); got != "" {
+		t.Errorf("parentURLOf(root) = %q, want empty", got)
+	}
+	if got := parentURLOf("sftp://host/top"); got != "sftp://host/" {
+		t.Errorf("parentURLOf(sftp://host/top) = %q, want sftp://host/", got)
+	}
+
+	// Staging temp name must skip ".scout-batch-rename-1" if another move in the
+	// same plan already targeted that name (or it exists on disk).
+	tmpDir := t.TempDir()
+	tmpURL := "file://" + tmpDir
+	conflictPlan := BatchRenamePlan{
+		Entries: []BatchRenamePreview{
+			{Item: BatchRenameItem{URL: tmpURL + "/x", ParentURL: tmpURL, Name: "x"}, NewName: ".scout-batch-rename-1", Changed: true},
+			{Item: BatchRenameItem{URL: tmpURL + "/a", ParentURL: tmpURL, Name: "a"}, NewName: "b", Changed: true},
+			{Item: BatchRenameItem{URL: tmpURL + "/b", ParentURL: tmpURL, Name: "b"}, NewName: "a", Changed: true},
+			{Item: BatchRenameItem{URL: "file:///", ParentURL: "", Name: "root"}, NewName: "other", Changed: true},
+			{Item: BatchRenameItem{URL: tmpURL + "/same", ParentURL: tmpURL, Name: "same"}, NewName: "same", Changed: true},
+		},
+	}
+	cSteps2 := buildRenameSteps(conflictPlan)
+	for _, st := range cSteps2 {
+		if st.staging && st.newName == ".scout-batch-rename-1" {
+			t.Errorf("staging step collided with scheduled dstURL .scout-batch-rename-1: %+v", cSteps2)
+		}
+	}
 }

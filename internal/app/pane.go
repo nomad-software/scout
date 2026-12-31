@@ -277,42 +277,34 @@ func (p *filePane) wireSignals() {
 
 func (p *filePane) wireShortcuts() {
 	w := p.win
-	bindTree := func(id string, fn func()) {
-		sc := qtgui.NewQShortcut(p.fileTree.Widget())
+	bind := func(parent qtcore.QObjectLike, dest map[string]*qtgui.QShortcut, id string, fn func()) {
+		sc := qtgui.NewQShortcut(parent)
 		sc.SetContext(qtcore.WidgetShortcut)
 		sc.OnActivated(func() {
 			w.setActivePane(p)
 			fn()
 		})
-		p.treeShortcuts[id] = sc
-	}
-	bindSearch := func(id string, fn func()) {
-		sc := qtgui.NewQShortcut(p.searchView.Widget())
-		sc.SetContext(qtcore.WidgetShortcut)
-		sc.OnActivated(func() {
-			w.setActivePane(p)
-			fn()
-		})
-		p.searchShortcuts[id] = sc
+		dest[id] = sc
 	}
 
 	// File operation shortcuts scoped to the tree/search views so inline rename,
 	// search input, and path edit keep standard text editing shortcuts.
-	bindTree("copy", w.CopySelected)
-	bindTree("cut", w.CutSelected)
-	bindTree("paste", w.Paste)
-	bindTree("trash", w.TrashSelected)
-	bindTree("rename", func() { w.RenameSelected() })
-	bindTree("undo", func() { w.Undo() })
-	bindTree("properties", w.ShowProperties)
-
-	bindSearch("copy", w.CopySelected)
-	bindSearch("cut", w.CutSelected)
-	bindSearch("paste", w.Paste)
-	bindSearch("rename", func() { w.RenameSelected() })
-	bindSearch("trash", w.TrashSelected)
-	bindSearch("undo", func() { w.Undo() })
-	bindSearch("properties", w.ShowProperties)
+	paneActions := []struct {
+		id string
+		fn func()
+	}{
+		{"copy", w.CopySelected},
+		{"cut", w.CutSelected},
+		{"paste", w.Paste},
+		{"trash", w.TrashSelected},
+		{"rename", func() { w.RenameSelected() }},
+		{"undo", func() { w.Undo() }},
+		{"properties", w.ShowProperties},
+	}
+	for _, a := range paneActions {
+		bind(p.fileTree.Widget(), p.treeShortcuts, a.id, a.fn)
+		bind(p.searchView.Widget(), p.searchShortcuts, a.id, a.fn)
+	}
 }
 
 func (p *filePane) applyShortcuts(bindings map[string]string) {
@@ -646,6 +638,9 @@ func (p *filePane) cleanup() {
 		return
 	}
 	p.cancelSearch()
+	if p.fileTree != nil {
+		p.fileTree.Cleanup()
+	}
 	if p.searchView != nil {
 		p.searchView.Cleanup()
 	}

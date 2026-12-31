@@ -186,6 +186,18 @@ func TestBridgePointerWrappersAndEdgeCases(t *testing.T) {
 	if hasURLScheme("abc:") {
 		t.Errorf("hasURLScheme('abc:') = true, want false")
 	}
+	if got := canonicalizeURL("://bad\x7furl"); got != "://bad\x7furl" {
+		t.Errorf("canonicalizeURL(unparseable) = %q", got)
+	}
+	if got := canonicalizeURL("file://localhost"); got != "file:///" {
+		t.Errorf("canonicalizeURL(file://localhost) = %q, want file:///", got)
+	}
+	if got := canonicalizeURL("sftp://host///"); got != "sftp://host/" {
+		t.Errorf("canonicalizeURL(sftp://host///) = %q, want sftp://host/", got)
+	}
+	if got := NormalizeLocationURL("file:relative"); !strings.HasPrefix(got, "file:///") {
+		t.Errorf("NormalizeLocationURL('file:relative') = %q, want file:///...", got)
+	}
 
 	recordDiscoveredSchemes([]string{"", "file", "mycustomproto"})
 	if !isKnownKIOProtocol("mycustomproto") {
