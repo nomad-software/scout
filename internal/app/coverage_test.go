@@ -305,7 +305,7 @@ func TestModalsSettingsCustomActionNewFolderAndTrash(t *testing.T) {
 				findActBtns(c)
 			}
 		}
-		findActBtns(s.tabs.Widget(2).AsQObject())
+		findActBtns(s.tabs.Widget(3).AsQObject())
 		if addBtn == nil || editBtn == nil {
 			t.Fatalf("missing Actions tab Add/Edit buttons")
 		}

@@ -416,8 +416,8 @@ func TestContextMenuAndCustomActions(t *testing.T) {
 		// Configure custom actions via the Settings dialog Actions tab and persist.
 		s := w.newSettingsDialog()
 		defer s.dlg.Delete()
-		if s.tabs.TabText(2) != "Actions" {
-			t.Errorf("tab 2 = %q, want %q", s.tabs.TabText(2), "Actions")
+		if s.tabs.TabText(3) != "Actions" {
+			t.Errorf("tab 3 = %q, want %q", s.tabs.TabText(3), "Actions")
 		}
 		s.customActions = []config.CustomAction{
 			{
@@ -440,7 +440,7 @@ func TestContextMenuAndCustomActions(t *testing.T) {
 			return
 		}
 		if shotDir != "" {
-			s.tabs.SetCurrentIndex(2)
+			s.tabs.SetCurrentIndex(3)
 			s.dlg.Show()
 			qutetest.Wait(40)
 			_ = qute.SaveScreenshot(s.dlg, filepath.Join(shotDir, "settings_actions.png"))

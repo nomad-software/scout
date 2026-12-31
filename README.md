@@ -94,14 +94,14 @@ Open Settings from the toolbar or with `Ctrl+,`:
   format (`IEC` binary, `SI` decimal, `JEDEC`, or exact bytes), absolute
   date/time presets or custom `strftime`/token formats with live preview, and
   recursive search max depth (`1–50` levels, default `5`).
+- **User interface**: Choose **Follow the system**, **Light**, or **Dark**
+  theme, and toggle **Show the toolbar**.
 - **Columns**: Toggle **Size**, **Modified**, and **Permissions** columns and
   choose left or right alignment for each.
 - **Actions**: Add, edit, remove, and reorder custom right-click context menu
   commands.
 - **Views**: Save the current window layout (window size, split status, and pane
   locations) as named views, reorder them, or delete them.
-- **User interface**: Choose **Follow the system**, **Light**, or **Dark**
-  theme, and toggle **Show the toolbar**.
 - **Keyboard Shortcuts**: Rebind or clear any shortcut, with automatic clash
   validation and **Restore Defaults**.
 

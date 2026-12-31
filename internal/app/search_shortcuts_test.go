@@ -641,8 +641,8 @@ func TestKeyboardShortcutsSettingsTab(t *testing.T) {
 			_ = qute.SaveScreenshot(s.dlg, shot)
 		}
 
-		if s.tabs.Count() != 6 || s.tabs.TabText(3) != "Views" || s.tabs.TabText(4) != "User interface" || s.tabs.TabText(5) != "Keyboard Shortcuts" {
-			t.Fatalf("unexpected tabs: count=%d tab3=%q tab4=%q tab5=%q", s.tabs.Count(), s.tabs.TabText(3), s.tabs.TabText(4), s.tabs.TabText(5))
+		if s.tabs.Count() != 6 || s.tabs.TabText(1) != "User interface" || s.tabs.TabText(4) != "Views" || s.tabs.TabText(5) != "Keyboard Shortcuts" {
+			t.Fatalf("unexpected tabs: count=%d tab1=%q tab4=%q tab5=%q", s.tabs.Count(), s.tabs.TabText(1), s.tabs.TabText(4), s.tabs.TabText(5))
 		}
 		if len(s.shortcutEdits) != len(shortcutSpecs) {
 			t.Fatalf("shortcut edits count = %d, want %d", len(s.shortcutEdits), len(shortcutSpecs))
@@ -650,7 +650,7 @@ func TestKeyboardShortcutsSettingsTab(t *testing.T) {
 		if !s.tabs.Widget(5).IsAncestorOf(s.shortcutEdits["search"].AsQWidget()) {
 			t.Errorf("search shortcut edit is not inside the Keyboard Shortcuts tab")
 		}
-		if !s.tabs.Widget(4).IsAncestorOf(s.showToolbar.AsQWidget()) {
+		if !s.tabs.Widget(1).IsAncestorOf(s.showToolbar.AsQWidget()) {
 			t.Errorf("showToolbar checkbox is not inside the User interface tab")
 		}
 		if !s.showToolbar.IsChecked() || !w.toolbar.IsVisible() {

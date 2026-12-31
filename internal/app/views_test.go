@@ -179,7 +179,7 @@ func TestSavedViewsToolbarSubmenuAndSettingsTab(t *testing.T) {
 		// 5. Settings -> Views tab lists saved views, can save current view, and can delete a view.
 		s := w.newSettingsDialog()
 		defer s.dlg.Delete()
-		s.tabs.SetCurrentIndex(3)
+		s.tabs.SetCurrentIndex(4)
 		s.dlg.Show()
 		qutetest.Wait(40)
 
@@ -219,7 +219,7 @@ func TestSavedViewsToolbarSubmenuAndSettingsTab(t *testing.T) {
 				findBtns(c)
 			}
 		}
-		findBtns(s.tabs.Widget(3).AsQObject())
+		findBtns(s.tabs.Widget(4).AsQObject())
 		if saveBtn == nil || deleteBtn == nil {
 			t.Fatalf("missing Views tab buttons (save=%v delete=%v)", saveBtn != nil, deleteBtn != nil)
 		}
@@ -372,7 +372,7 @@ func TestSavedViewsToolbarSubmenuAndSettingsTab(t *testing.T) {
 		// Settings -> Views Move Up and Move Down buttons reorder rows cleanly.
 		s2 := w.newSettingsDialog()
 		defer s2.dlg.Delete()
-		s2.tabs.SetCurrentIndex(3)
+		s2.tabs.SetCurrentIndex(4)
 		var upBtn, downBtn *qtwidgets.QPushButton
 		var findReorder func(o *qtcore.QObject)
 		findReorder = func(o *qtcore.QObject) {
@@ -388,7 +388,7 @@ func TestSavedViewsToolbarSubmenuAndSettingsTab(t *testing.T) {
 				findReorder(c)
 			}
 		}
-		findReorder(s2.tabs.Widget(3).AsQObject())
+		findReorder(s2.tabs.Widget(4).AsQObject())
 		if upBtn == nil || downBtn == nil {
 			t.Fatalf("missing Move Up/Down buttons in Views tab")
 		}

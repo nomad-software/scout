@@ -922,8 +922,8 @@ func TestColumnsTabPermissionsAndAlignment(t *testing.T) {
 		}
 
 		s := w.newSettingsDialog()
-		if s.tabs.TabText(1) != "Columns" {
-			t.Errorf("tab 1 = %q, want %q", s.tabs.TabText(1), "Columns")
+		if s.tabs.TabText(2) != "Columns" {
+			t.Errorf("tab 2 = %q, want %q", s.tabs.TabText(2), "Columns")
 		}
 		// Name must always be shown and non-toggleable.
 		if !s.columns["name"].shown.IsChecked() || s.columns["name"].shown.IsEnabled() {

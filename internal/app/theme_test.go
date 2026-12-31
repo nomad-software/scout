@@ -124,13 +124,13 @@ func TestThemeSwitchingAndSettingsTab(t *testing.T) {
 			return
 		}
 
-		// Verify tab order (General, Columns, Actions, Views, User interface, Keyboard Shortcuts) and default theme.
+		// Verify tab order (General, User interface, Columns, Actions, Views, Keyboard Shortcuts) and default theme.
 		s := w.newSettingsDialog()
-		if s.tabs.Count() != 6 || s.tabs.TabText(1) != "Columns" || s.tabs.TabText(2) != "Actions" || s.tabs.TabText(3) != "Views" || s.tabs.TabText(4) != "User interface" || s.tabs.TabText(5) != "Keyboard Shortcuts" {
-			t.Errorf("tabs = %d (%q, %q, %q, %q, %q, %q), want 6 (General, Columns, Actions, Views, User interface, Keyboard Shortcuts)",
+		if s.tabs.Count() != 6 || s.tabs.TabText(1) != "User interface" || s.tabs.TabText(2) != "Columns" || s.tabs.TabText(3) != "Actions" || s.tabs.TabText(4) != "Views" || s.tabs.TabText(5) != "Keyboard Shortcuts" {
+			t.Errorf("tabs = %d (%q, %q, %q, %q, %q, %q), want 6 (General, User interface, Columns, Actions, Views, Keyboard Shortcuts)",
 				s.tabs.Count(), s.tabs.TabText(0), s.tabs.TabText(1), s.tabs.TabText(2), s.tabs.TabText(3), s.tabs.TabText(4), s.tabs.TabText(5))
 		}
-		if !s.tabs.Widget(4).IsAncestorOf(s.theme.AsQWidget()) {
+		if !s.tabs.Widget(1).IsAncestorOf(s.theme.AsQWidget()) {
 			t.Errorf("theme combo box is not inside the User interface tab")
 		}
 		if s.theme.Count() != len(themes) || s.theme.CurrentText() != "Follow the system" {
@@ -163,11 +163,11 @@ func TestThemeSwitchingAndSettingsTab(t *testing.T) {
 
 		if shotDir != "" {
 			_ = qute.SaveScreenshot(w.QMainWindow(), filepath.Join(shotDir, "window_dark.png"))
-			s.tabs.SetCurrentIndex(4)
+			s.tabs.SetCurrentIndex(1)
 			s.dlg.Show()
 			qutetest.Wait(40)
 			_ = qute.SaveScreenshot(s.dlg, filepath.Join(shotDir, "settings_ui_dark.png"))
-			s.tabs.SetCurrentIndex(2)
+			s.tabs.SetCurrentIndex(3)
 			qutetest.Wait(40)
 			_ = qute.SaveScreenshot(s.dlg, filepath.Join(shotDir, "settings_actions_dark.png"))
 		}
@@ -191,10 +191,10 @@ func TestThemeSwitchingAndSettingsTab(t *testing.T) {
 
 		if shotDir != "" {
 			_ = qute.SaveScreenshot(w.QMainWindow(), filepath.Join(shotDir, "window_light.png"))
-			s.tabs.SetCurrentIndex(4)
+			s.tabs.SetCurrentIndex(1)
 			qutetest.Wait(40)
 			_ = qute.SaveScreenshot(s.dlg, filepath.Join(shotDir, "settings_ui_light.png"))
-			s.tabs.SetCurrentIndex(2)
+			s.tabs.SetCurrentIndex(3)
 			qutetest.Wait(40)
 			_ = qute.SaveScreenshot(s.dlg, filepath.Join(shotDir, "settings_actions_light.png"))
 		}

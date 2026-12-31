@@ -310,6 +310,31 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 
 	s.tabs.AddTab(general, "General")
 
+	// ---- User interface tab
+	uiPage := qtwidgets.NewQWidget(nil)
+	ul := qtwidgets.NewQVBoxLayout(uiPage)
+
+	_, wf := settingsSection(ul, "Window")
+	themeLabels := make([]string, len(themes))
+	themeValues := make([]string, len(themes))
+	for i, t := range themes {
+		themeLabels[i] = t.label
+		themeValues[i] = t.name
+	}
+	themeChoice := newChoice(themeLabels, themeValues, cfg.UI.Theme)
+	themeChoice.box.SetObjectName("settingsTheme")
+	s.theme = themeChoice.box
+	wf.AddRowText("Theme:", themeChoice.box)
+
+	showToolbar := checkBox("Show the toolbar", cfg.UI.ShowToolbar)
+	showToolbar.SetObjectName("settingsShowToolbar")
+	s.showToolbar = showToolbar
+	wf.AddRowText("", showToolbar)
+
+	ul.AddStretch()
+
+	s.tabs.AddTab(uiPage, "User interface")
+
 	// ---- Columns tab
 	colsPage := qtwidgets.NewQWidget(nil)
 	cl := qtwidgets.NewQVBoxLayout(colsPage)
@@ -651,31 +676,6 @@ func (w *MainWindow) newSettingsDialog() *settingsDialog {
 	})
 
 	s.tabs.AddTab(viewsPage, "Views")
-
-	// ---- User interface tab
-	uiPage := qtwidgets.NewQWidget(nil)
-	ul := qtwidgets.NewQVBoxLayout(uiPage)
-
-	_, wf := settingsSection(ul, "Window")
-	themeLabels := make([]string, len(themes))
-	themeValues := make([]string, len(themes))
-	for i, t := range themes {
-		themeLabels[i] = t.label
-		themeValues[i] = t.name
-	}
-	themeChoice := newChoice(themeLabels, themeValues, cfg.UI.Theme)
-	themeChoice.box.SetObjectName("settingsTheme")
-	s.theme = themeChoice.box
-	wf.AddRowText("Theme:", themeChoice.box)
-
-	showToolbar := checkBox("Show the toolbar", cfg.UI.ShowToolbar)
-	showToolbar.SetObjectName("settingsShowToolbar")
-	s.showToolbar = showToolbar
-	wf.AddRowText("", showToolbar)
-
-	ul.AddStretch()
-
-	s.tabs.AddTab(uiPage, "User interface")
 
 	// ---- Keyboard Shortcuts tab
 	keysPage, readKeys := w.shortcutsTab(s)
